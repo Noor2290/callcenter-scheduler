@@ -79,6 +79,8 @@ export default function ScheduleGrid() {
   const [isPending, startTransition] = useTransition();
   const [msg, setMsg] = useState<string | null>(null);
   const [isImporting, setIsImporting] = useState(false);
+  // v2: معاينة الاستيراد قبل الحفظ
+  const [importPreview, setImportPreview] = useState<{ file: File; info: any } | null>(null);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isPreviewMode, setIsPreviewMode] = useState(true);
   const [showVariationSelector, setShowVariationSelector] = useState(false);
@@ -545,39 +547,61 @@ export default function ScheduleGrid() {
     }
   }
 
+  // v2: الخطوة 1 — يقرأ الملف ويقارنه بالجدول المحفوظ (بدون حفظ)
   async function importExcel(file: File) {
     try {
       setIsImporting(true);
-      setMsg('جاري استيراد الملف...');
+      setMsg('جاري قراءة الملف...');
       const form = new FormData();
       form.append('file', file);
-      form.append('autoGenerateNext', 'false');
-      // ❌ لا نرسل السنة والشهر - نترك الـ API يستخرجها من الملف
+      form.append('mode', 'preview');
+      const res = await fetch('/api/schedule/import', { method: 'POST', body: form });
+      const json = await res.json();
+      if (!res.ok || json.error) {
+        setMsg('❌ ' + (json.error || 'فشل قراءة الملف'));
+        return;
+      }
+      setImportPreview({ file, info: json });
+      setMsg('');
+    } catch (e: any) {
+      setMsg('❌ ' + (e?.message || 'فشل قراءة الملف'));
+    } finally {
+      setIsImporting(false);
+    }
+  }
 
-      const res = await fetch('/api/schedule/import', {
-        method: 'POST',
-        body: form,
-      });
+  // v2: الخطوة 2 — المسؤولة وافقت: نحفظ الجدول كمعتمد
+  async function confirmImport() {
+    if (!importPreview) return;
+    const { file } = importPreview;
+    try {
+      setIsImporting(true);
+      setMsg('جاري حفظ الجدول المستورد...');
+      const form = new FormData();
+      form.append('file', file);
+      form.append('mode', 'commit');
+      form.append('autoGenerateNext', 'false');
+      const res = await fetch('/api/schedule/import', { method: 'POST', body: form });
       const json = await res.json();
       if (!res.ok || json.error) {
         setMsg('❌ ' + (json.error || 'فشل الاستيراد'));
         return;
       }
-      
-      // ✅ تحديث العرض بالشهر والسنة المستخرجة من الملف ثم عرض الرسالة بعد التأكد
-      if (json.year && json.month) {
-        setSettings({ year: json.year, month: json.month }); // تحديث settings فورًا
-        const scheduleRes = await fetch(`/api/schedule/${json.year}/${json.month}`);
-        const scheduleJson = await scheduleRes.json();
-        if (scheduleRes.ok && scheduleJson.assignments) {
-          setData(scheduleJson);
-          updateGridFromData(scheduleJson);
-          resetMeta();
-          setIsPreviewMode(false);
-          setMsg(`✅ تم استيراد جدول ${getMonthName(json.month)} ${json.year} بنجاح (${json.employees} موظفة، ${json.imported} خلية)`);
-        } else {
-          setMsg('❌ فشل في تحميل الجدول المستورد بعد الاستيراد');
-        }
+      setImportPreview(null);
+      setSettings({ year: json.year, month: json.month });
+      const scheduleRes = await fetch(`/api/schedule/${json.year}/${json.month}`);
+      const scheduleJson = await scheduleRes.json();
+      if (scheduleRes.ok && scheduleJson.assignments) {
+        setData(scheduleJson);
+        updateGridFromData(scheduleJson);
+        setIsPreviewMode(false);
+        await loadMeta(json.year, json.month);
+        const changeText = json.hadSchedule
+          ? (json.changedCount ? ` — انحفظت ${json.changedCount} خلية معدّلة وانقفلت 🔒` : ' — ما فيه اختلاف عن المحفوظ')
+          : '';
+        setMsg(`✅ تم اعتماد جدول ${getMonthName(json.month)} ${json.year}${changeText}. الشهر الجاي بينبني عليه.`);
+      } else {
+        setMsg('❌ انحفظ الملف بس فشل عرضه، اضغطي "تحميل المحفوظ"');
       }
     } catch (e: any) {
       setMsg('❌ ' + (e?.message || 'فشل الاستيراد'));
@@ -931,6 +955,66 @@ export default function ScheduleGrid() {
           <span>{msg.replace(/^[✅❌]\s*/, '')}</span>
         </div>
       )}
+
+      {importPreview && (() => {
+        const i = importPreview.info;
+        return (
+          <div className="p-5 bg-white rounded-xl border-2 border-sky-300 shadow-sm space-y-3 text-sm" dir="rtl">
+            <div className="text-base font-bold text-slate-800">
+              📥 تعرّفت على جدول {getMonthName(i.month)} {i.year} من الملف ({i.employees} موظفة)
+            </div>
+            {!i.hadSchedule ? (
+              <div className="text-slate-600">ما فيه جدول محفوظ لهذا الشهر في النظام. إذا حفظتيه بيصير هو الجدول المعتمد.</div>
+            ) : i.changedCount === 0 ? (
+              <div className="text-green-700">الملف مطابق للجدول المحفوظ في النظام، ما فيه أي تعديل.</div>
+            ) : (
+              <>
+                <div className="text-slate-700">
+                  فيه <b className="text-sky-700">{i.changedCount} خلية</b> مختلفة عن الجدول المحفوظ في النظام:
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {i.changesByEmployee.map((c: { name: string; count: number }) => (
+                    <span key={c.name} className="px-2 py-1 rounded-md bg-sky-50 text-sky-800 border border-sky-200">{c.name}: <b>{c.count}</b></span>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+                  <span>أمثلة (يوم: قبل ← بعد):</span>
+                  {i.sampleChanges.map((c: any, idx: number) => (
+                    <span key={idx} dir="ltr" className="px-1.5 py-0.5 rounded bg-slate-100 font-mono">
+                      {c.name.split(' ')[0]} ({c.day}): {c.from || '—'} → {c.to || '—'}
+                    </span>
+                  ))}
+                </div>
+              </>
+            )}
+            {i.skippedNames?.length > 0 && (
+              <div className="text-amber-700">⚠️ صفوف في الملف ما تعرّفت عليها (الاسم أو الـ ID مو موجود في صفحة الموظفات): {i.skippedNames.join('، ')}</div>
+            )}
+            {i.missingEmployees?.length > 0 && (
+              <div className="text-slate-500">موظفات في النظام مو موجودات في الملف (جدولهن يظل مثل ما هو): {i.missingEmployees.join('، ')}</div>
+            )}
+            <div className="text-slate-600">
+              إذا حفظتيه: يصير هو الجدول المعتمد، والتعديلات تنحفظ في تقرير التعديلات وتنقفل 🔒، وتوليد الشهر الجاي بينبني عليه.
+            </div>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                onClick={confirmImport}
+                disabled={isImporting}
+                className="inline-flex items-center gap-2 h-10 px-5 text-sm font-bold text-white bg-green-600 hover:bg-green-700 rounded-lg disabled:opacity-60"
+              >
+                {isImporting ? 'جاري الحفظ...' : '✅ احفظيه واعتمديه'}
+              </button>
+              <button
+                onClick={() => { setImportPreview(null); setMsg('تم إلغاء الاستيراد، ما تغيّر شي'); }}
+                disabled={isImporting}
+                className="inline-flex items-center gap-2 h-10 px-5 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg"
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {lockMode && (
         <div className="text-sm px-4 py-2.5 rounded-lg bg-violet-50 text-violet-800 border border-violet-200">

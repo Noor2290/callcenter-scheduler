@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import supabaseServer from '@/app/lib/supabaseServer';
-import { generateSchedule } from '@/app/lib/scheduler';
+import { generateSchedule, classifySymbol } from '@/app/lib/scheduler';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -11,6 +11,8 @@ export async function POST(req: NextRequest) {
     const form = await req.formData();
     const file = form.get('file');
     const autoNext = String(form.get('autoGenerateNext') ?? 'false').toLowerCase() === 'true';
+    // v2: mode=preview → يقرأ ويقارن بدون حفظ · mode=commit (الافتراضي) → يحفظ ويعتمد
+    const mode = String(form.get('mode') ?? 'commit');
     
     // استخدام السنة والشهر من الإعدادات إذا تم إرسالها
     const settingsYear = form.get('year') ? Number(form.get('year')) : undefined;
@@ -176,7 +178,7 @@ export async function POST(req: NextRequest) {
       }
       
       // 2. البحث بالاسم الجزئي
-      if (!empId && nameStr) {
+      if (!empId && nameStr.length >= 4) { // جزئي: بس لنص كافي عشان ما يطابق غلط
         for (const [name, id] of byName.entries()) {
           if (name.includes(nameStr) || nameStr.includes(name)) {
             empId = id;
@@ -211,21 +213,21 @@ export async function POST(req: NextRequest) {
       // تسجيل الصفوف التي لم يتم التعرف عليها
       if (!empId) {
         console.log(`[IMPORT] ⚠️ Row ${r} NOT MATCHED: name="${nameVal}" (normalized: "${nameStr}"), code="${codeStr}"`);
-        skippedRows.push(`Row ${r}: name="${nameVal}", code="${codeStr}"`);
+        // نبلّغ بس عن الصفوف اللي فيها ID (موظفة فعلاً)، مو العناوين مثل NAME أو رئيس القسم
+        if (codeStr && /^\d+$/.test(codeStr)) skippedRows.push(`Row ${r}: name="${nameVal}", code="${codeStr}"`);
         continue;
       }
       
       console.log(`[IMPORT] ✅ Row ${r} MATCHED: name="${nameVal}" -> empId=${empId}`);
       
+      if (rows.some(x => x.employee_id === empId)) continue; // نفس الموظفة مرتين: نعتمد أول صف
       importedEmployees++;
       
       // قراءة الشفتات لكل يوم
       for (let d = 1; d <= daysInMonth; d++) {
         const c = firstDayCol + d - 1;
-        const cellValue = row.getCell(c).value;
-        
-        // استيراد القيمة كما هي بالضبط (بدون أي تعديل)
-        let symbol = String(cellValue ?? '').trim();
+        // v2: نقرأ النص الظاهر (يتعامل مع الصيغ والنص المنسّق) ونوحّد الحروف الكبيرة (o → O)
+        const symbol = String(row.getCell(c).text ?? '').trim().toUpperCase();
         
         const date = `${year}-${String(month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
         rows.push({ employee_id: empId, date, symbol, code: symbol });
@@ -237,26 +239,93 @@ export async function POST(req: NextRequest) {
       console.log(`[IMPORT] Skipped rows (not matched): ${skippedRows.join(', ')}`);
     }
 
-    // Dedupe rows to avoid duplicate key constraint violation
-    const dedupeMap = new Map<string, typeof rows[0]>();
-    for (const r of rows) {
-      dedupeMap.set(`${r.employee_id}|${r.date}`, r); // keep last occurrence
+    const uniqueRows = rows;
+    if (uniqueRows.length === 0) {
+      return NextResponse.json({ error: 'ما لقيت ولا موظفة من الملف في النظام. تأكدي إن الأسماء أو الـ ID مطابقة لصفحة الموظفات' }, { status: 400 });
     }
-    const uniqueRows = Array.from(dedupeMap.values());
 
-    // Replace assignments: delete old then upsert new
-    await sb.from('assignments').delete().eq('month_id', monthRow.id);
-    
-    if (uniqueRows.length > 0) {
-      const BATCH = 500;
-      for (let i = 0; i < uniqueRows.length; i += BATCH) {
-        const chunk = uniqueRows.slice(i, i + BATCH).map((r) => ({ ...r, month_id: monthRow.id }));
-        // استخدام upsert بدلاً من insert لتجنب خطأ duplicate key
-        const { error: insErr } = await sb
-          .from('assignments')
-          .upsert(chunk as any, { onConflict: 'employee_id,date' });
-        if (insErr) throw insErr;
+    // ═══════════════════════════════════════════════════════════════════════
+    // v2: مقارنة الملف بالجدول المحفوظ حالياً في النظام لنفس الشهر
+    // ═══════════════════════════════════════════════════════════════════════
+    const ym = `${year}-${String(month).padStart(2, '0')}`;
+    const monthStartISO = `${ym}-01`;
+    const monthEndISO = `${ym}-${String(daysInMonth).padStart(2, '0')}`;
+    const { data: existing, error: exErr } = await sb
+      .from('assignments')
+      .select('employee_id, date, symbol')
+      .gte('date', monthStartISO)
+      .lte('date', monthEndISO);
+    if (exErr) throw exErr;
+    const current = new Map<string, string>();
+    for (const a of existing ?? []) current.set(`${a.employee_id}|${a.date}`, String(a.symbol ?? '').toUpperCase());
+    const hadSchedule = current.size > 0;
+
+    const nameOf = new Map((emps ?? []).map((e: any) => [String(e.id), e.name ?? String(e.id)]));
+    const changes: { employee_id: string; name: string; date: string; from: string; to: string }[] = [];
+    for (const r of uniqueRows) {
+      const k = `${r.employee_id}|${r.date}`;
+      const from = current.get(k) ?? '';
+      if (from !== r.symbol) changes.push({ employee_id: r.employee_id, name: nameOf.get(r.employee_id) ?? r.employee_id, date: r.date, from, to: r.symbol });
+    }
+    const importedIds = new Set(uniqueRows.map(r => r.employee_id));
+    const missingEmployees = (emps ?? []).filter((e: any) => !importedIds.has(String(e.id))).map((e: any) => e.name ?? String(e.id));
+
+    if (mode === 'preview') {
+      const byEmp = new Map<string, number>();
+      for (const c of changes) byEmp.set(c.name, (byEmp.get(c.name) ?? 0) + 1);
+      return NextResponse.json({
+        ok: true,
+        preview: true,
+        year,
+        month,
+        employees: importedEmployees,
+        cells: uniqueRows.length,
+        hadSchedule,
+        changedCount: changes.length,
+        changesByEmployee: [...byEmp.entries()].sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count })),
+        sampleChanges: changes.slice(0, 12).map(c => ({ name: c.name, day: Number(c.date.slice(8)), from: c.from, to: c.to })),
+        skippedRows: skippedRows.length,
+        skippedNames: skippedRows.map(s => (/name="([^"]*)"/.exec(s)?.[1] || s)).filter(n => n && n !== 'null').slice(0, 10),
+        missingEmployees,
+      });
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // COMMIT: نحفظ جدول الملف كمعتمد
+    // - نستبدل خانات الموظفات اللي في الملف بس (اللي مو في الملف يظل جدولهن)
+    // - التعديلات تنسجل في تقرير التعديلات وتنقفل (إعادة التوليد تحترمها)
+    // - توليد الشهر الجاي يقرأ هذا الجدول (استمرارية الشفتات والإجازات)
+    // ═══════════════════════════════════════════════════════════════════════
+    const BATCH = 500;
+    for (let i = 0; i < uniqueRows.length; i += BATCH) {
+      const chunk = uniqueRows.slice(i, i + BATCH).map((r) => ({ ...r, month_id: monthRow.id }));
+      const { error: insErr } = await sb
+        .from('assignments')
+        .upsert(chunk as any, { onConflict: 'employee_id,date' });
+      if (insErr) throw insErr;
+    }
+
+    if (hadSchedule && changes.length > 0) {
+      const lockKey = `locks:${ym}`;
+      const logKey = `editlog:${ym}`;
+      const { data: metaRows } = await sb.from('settings').select('key, value').in('key', [lockKey, logKey]);
+      const meta = Object.fromEntries((metaRows ?? []).map((m: any) => [m.key, m.value]));
+      let locks: string[] = [];
+      let log: Record<string, { from: string; to: string }> = {};
+      try { locks = JSON.parse(meta[lockKey] ?? '[]'); } catch {}
+      try { log = JSON.parse(meta[logKey] ?? '{}'); } catch {}
+      const lockSet = new Set(locks);
+      for (const c of changes) {
+        const k = `${c.employee_id}|${c.date}`;
+        const from = log[k]?.from ?? c.from; // نحتفظ بقيمة النظام الأصلية
+        if (from === c.to) delete log[k]; else log[k] = { from, to: c.to };
+        if (c.to) lockSet.add(k); else lockSet.delete(k);
       }
+      const { error: metaErr } = await (sb as any).from('settings').upsert([
+        { key: lockKey, value: JSON.stringify([...lockSet]) },
+        { key: logKey, value: JSON.stringify(log) },
+      ], { onConflict: 'key' });
+      if (metaErr) throw metaErr;
     }
 
     // استخراج كل التواريخ المقروءة وترتيبها
@@ -271,13 +340,9 @@ export async function POST(req: NextRequest) {
         const d = lastWeekDates[i];
         const row = rows.find(r => r.employee_id === empId && r.date === d);
         if (!row) continue;
-        const symbol = row.symbol?.toUpperCase() || '';
-        if (symbol.startsWith('M') || symbol === 'PT4') {
-          lastWeekShifts[empId] = 'Morning';
-          break;
-        }
-        if (symbol.startsWith('E') || symbol === 'PT5' || symbol === 'MA4') {
-          lastWeekShifts[empId] = 'Evening';
+        const cls = classifySymbol(row.symbol);
+        if (cls) {
+          lastWeekShifts[empId] = cls;
           break;
         }
       }
@@ -317,6 +382,8 @@ export async function POST(req: NextRequest) {
       ok: true, 
       imported: uniqueRows.length, 
       employees: importedEmployees,
+      changedCount: changes.length,
+      hadSchedule,
       year, 
       month, 
       nextGenerated: !!nextGen 
