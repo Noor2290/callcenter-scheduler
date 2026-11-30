@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { generateSchedule } from '@/app/lib/scheduler';
+import { generateSchedule, classifySymbol } from '@/app/lib/scheduler';
 import supabaseServer from '@/app/lib/supabaseServer';
 import { format } from 'date-fns';
 
@@ -103,12 +103,10 @@ export async function POST(req: NextRequest) {
               String(r.employee_id) === empId && r.date === d
             );
             if (!row) continue;
-            const symbol = (row.symbol || '').toUpperCase();
-            if (symbol.startsWith('M') || symbol === 'PT4') {
-              prevMonthLastWeekShifts[empId] = 'Morning'; break;
-            }
-            if (symbol.startsWith('E') || symbol === 'PT5' || symbol === 'MA4') {
-              prevMonthLastWeekShifts[empId] = 'Evening'; break;
+            // v2: نفس تصنيف الجدول (MA3 وشفتات البين ما تحدد صباح/مساء)
+            const cls = classifySymbol(row.symbol);
+            if (cls) {
+              prevMonthLastWeekShifts[empId] = cls; break;
             }
           }
         }
