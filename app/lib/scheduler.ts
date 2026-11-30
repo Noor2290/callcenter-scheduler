@@ -102,9 +102,14 @@ const HARD_RULES = {
 
 // تصنيف أي رمز شفت (بما فيها الرموز الخاصة المكتوبة يدوياً) إلى صباح/مساء
 // MA4 مسائي حسب قائمة الشفتات المعتمدة
+// شفتات وسط اليوم (بين): ما تنحسب صباح ولا مساء
+// B 11-20 · B1 12-21 · BT1 11-19 · BT2 12-20 · MA3 12-21
+export const MID_SHIFTS = ["B", "B1", "BT1", "BT2", "MA3"];
+
 export function classifySymbol(symbol: string | null | undefined): ShiftType | null {
   const u = (symbol || "").toUpperCase().trim();
   if (!u) return null;
+  if (MID_SHIFTS.includes(u)) return null;
   if (u === "MA4") return "Evening";
   if (u.startsWith("M") || u === "PT4") return "Morning";
   if (u.startsWith("E") || u === "PT5") return "Evening";
