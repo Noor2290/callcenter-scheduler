@@ -132,6 +132,24 @@ export default function SettingsForm() {
         </label>
       </div>
 
+      {(() => {
+        // تحذير: هل التغطية المطلوبة ممكنة مع عدد الموظفات؟
+        // كل موظفة تشتغل 5 أيام من 6 (سبت-خميس)، وموظفة "البين" ما تنحسب في صباح/مساء
+        const requested = (settings.coverageMorning ?? 0) + (settings.coverageEvening ?? 0);
+        const pool = employees.length - (settings.useBetweenShift && settings.betweenShiftEmployeeId ? 1 : 0);
+        if (!requested || pool <= 0) return null;
+        const maxPerDay = Math.floor((pool * 5) / 6);
+        if (requested <= maxPerDay) return null;
+        return (
+          <div className="text-sm rounded-lg border border-amber-300 bg-amber-50 text-amber-900 p-3 leading-6" dir="rtl">
+            ⚠️ التغطية المطلوبة ({requested} يومياً) أكبر من المتاح.
+            عندك {pool} موظفة في الصباح والمساء، وكل وحدة تاخذ إجازة أسبوعية،
+            فأقصى تغطية ممكنة تقريباً <b>{maxPerDay}</b> يومياً (قبل الإجازات السنوية).
+            الجدول بيطلع فيه نقص في أغلب الأيام.
+          </div>
+        );
+      })()}
+
       <label className="flex items-center gap-2 text-sm">
         <input
           type="checkbox"

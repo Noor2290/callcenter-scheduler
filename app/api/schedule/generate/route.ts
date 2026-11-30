@@ -18,6 +18,7 @@ export const dynamic = 'force-dynamic';
  * - variationOffset: number (optional) - معامل التنويع
  * - firstWeekShifts: object (optional) - شفتات أول أسبوع للاستمرارية
  * - lastWeekShifts: object (optional) - شفتات آخر أسبوع للاستمرارية
+ * - lockedCells: [{employee_id, date, symbol}] (optional) - خلايا مقفلة لا يغيّرها التوليد
  */
 export async function POST(req: NextRequest) {
   try {
@@ -141,7 +142,9 @@ export async function POST(req: NextRequest) {
       firstWeekShifts,           // شفتات أول أسبوع (لحفظ التوزيع عند إعادة التوليد)
       lastWeekShifts,            // شفتات آخر أسبوع (لحفظ التوزيع عند إعادة التوليد)
       prevMonthLastWeekShifts,   // 🔒 HARD RULE: شفتات الشهر السابق (مصدر مستقل من DB)
-      weekStartDay
+      weekStartDay,
+      // 🔒 خلايا مقفلة من الواجهة (النظام يرتب الباقي حولها)
+      lockedCells: Array.isArray(body.lockedCells) ? body.lockedCells : undefined
     });
 
     const durationMs = Date.now() - started;

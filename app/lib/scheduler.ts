@@ -42,7 +42,8 @@ import {
   endOfMonth,
   eachDayOfInterval,
   format,
-  getDay
+  getDay,
+  parseISO
 } from "date-fns";
 
 import supabaseServer from "@/app/lib/supabaseServer";
@@ -98,6 +99,24 @@ const HARD_RULES = {
   fixedEvening: [3979], // توفيق المالكي - دائماً Evening
   fixedSaturdayOff: [3864], // مروة الرحيلي - دائماً OFF يوم السبت
 };
+
+// تصنيف أي رمز شفت (بما فيها الرموز الخاصة المكتوبة يدوياً) إلى صباح/مساء
+// MA4 مسائي حسب قائمة الشفتات المعتمدة
+export function classifySymbol(symbol: string | null | undefined): ShiftType | null {
+  const u = (symbol || "").toUpperCase().trim();
+  if (!u) return null;
+  if (u === "MA4") return "Evening";
+  if (u.startsWith("M") || u === "PT4") return "Morning";
+  if (u.startsWith("E") || u === "PT5") return "Evening";
+  return null;
+}
+
+// خلية مقفلة من الواجهة: النظام لا يغيّرها ويرتّب باقي الجدول حولها
+export interface LockedCell {
+  employee_id: string;
+  date: string;   // yyyy-MM-dd
+  symbol: string;
+}
 
 // استخدام smartShuffle من الأعلى بدلاً من shuffleWithSeed
 // (تم دمج الدوال لتجنب التكرار)
@@ -166,7 +185,8 @@ export async function generateSchedule({
   firstWeekShifts,
   lastWeekShifts,
   prevMonthLastWeekShifts,
-  weekStartDay
+  weekStartDay,
+  lockedCells
 }: {
   year: number;
   month: number;
@@ -176,6 +196,7 @@ export async function generateSchedule({
   lastWeekShifts?: Record<string, 'Morning' | 'Evening'>;        // شفتات آخر أسبوع (لحفظ التوزيع عند إعادة التوليد)
   prevMonthLastWeekShifts?: Record<string, 'Morning' | 'Evening'>; // شفتات الشهر السابق (مصدر مستقل من DB للاستمرارية)
   weekStartDay?: number;
+  lockedCells?: LockedCell[];   // 🔒 خلايا عدّلتها المسؤولة وقفلتها
 }) {
   const sb = supabaseServer();
   
@@ -260,8 +281,14 @@ export async function generateSchedule({
   
   // التحقق من أن الشفتات الثابتة لا تتجاوز التغطية المطلوبة
   // ملاحظة: الشفتات المؤقتة قد تكون فعالة أو لا حسب التاريخ، لكن للبساطة نفترض أنها كلها فعالة
-  const fixedMorningCount = Array.from(temporaryFixedShifts.values()).filter(s => s.shift_type === 'Morning').length;
-  const fixedEveningCount = Array.from(temporaryFixedShifts.values()).filter(s => s.shift_type === 'Evening').length;
+  // نحسب فقط التثبيتات اللي تتقاطع مع هذا الشهر (المنتهية أو المستقبلية ما تنحسب)
+  const monthStartISO = format(new Date(year, month - 1, 1), "yyyy-MM-dd");
+  const monthEndISO = format(new Date(year, month, 0), "yyyy-MM-dd");
+  const fixedInMonth = Array.from(temporaryFixedShifts.values()).filter(
+    s => s.start_date <= monthEndISO && s.end_date >= monthStartISO
+  );
+  const fixedMorningCount = fixedInMonth.filter(s => s.shift_type === 'Morning').length;
+  const fixedEveningCount = fixedInMonth.filter(s => s.shift_type === 'Evening').length;
   
   if (fixedMorningCount > settings.coverageMorning) {
     throw new Error(`عدد الموظفين الثابتين في الشفت الصباحي (${fixedMorningCount}) يتجاوز التغطية المطلوبة (${settings.coverageMorning})`);
@@ -301,6 +328,22 @@ export async function generateSchedule({
   for (const o of offRequestData || []) {
     offRequestSet.add(`${o.employee_id}_${format(new Date(o.date), "yyyy-MM-dd")}`);
   }
+
+  // 🔒 الخلايا المقفلة (employeeId_date → symbol)
+  const lockMap = new Map<string, string>();
+  for (const c of lockedCells || []) {
+    if (!c?.employee_id || !c?.date) continue;
+    const sym = String(c.symbol ?? "").toUpperCase().trim();
+    if (!sym) continue;
+    lockMap.set(`${String(c.employee_id)}_${c.date}`, sym);
+  }
+  if (lockMap.size > 0) console.log(`[1] خلايا مقفلة: ${lockMap.size}`);
+  const isLockedWork = (empId: string, dateISO: string) => {
+    const s = lockMap.get(`${empId}_${dateISO}`);
+    return s !== undefined && s !== OFF && s !== VAC;
+  };
+  const isOnVacation = (empId: string, dateISO: string) =>
+    vacationSet.has(`${empId}_${dateISO}`) || lockMap.get(`${empId}_${dateISO}`) === VAC;
 
   // ═══════════════════════════════════════════════════════════════════════
   // الخطوة 2: تحضير الأيام والأسابيع
@@ -535,10 +578,23 @@ export async function generateSchedule({
   // Map للشفتات الثابتة الفعالة في هذا الأسبوع
   const activeFixedShifts = new Map<string, 'Morning' | 'Evening'>();
   
+  void weekStartDate;
   for (const [empId, fixedData] of temporaryFixedShifts.entries()) {
-    // التحقق من أن هذا الأسبوع يقع ضمن فترة التثبيت
-    if (weekStartDate >= fixedData.start_date && weekStartDate <= fixedData.end_date) {
-      activeFixedShifts.set(empId, fixedData.shift_type);
+    // فعّال إذا أي يوم من الأسبوع داخل فترة التثبيت (مو بس أول يوم)
+    const overlaps = weekDays.some(d => {
+      const iso = format(d, 'yyyy-MM-dd');
+      return iso >= fixedData.start_date && iso <= fixedData.end_date;
+    });
+    if (overlaps) activeFixedShifts.set(empId, fixedData.shift_type);
+  }
+
+  // 🔒 الخلايا المقفلة تحدد شفت الموظفة لهذا الأسبوع (لها الأولوية على التثبيت)
+  for (const emp of rotatingEmployees) {
+    const empId = String(emp.id);
+    for (const d of weekDays) {
+      const locked = lockMap.get(`${empId}_${format(d, 'yyyy-MM-dd')}`);
+      const cls = classifySymbol(locked);
+      if (cls) { activeFixedShifts.set(empId, cls); break; }
     }
   }
   
@@ -665,19 +721,36 @@ export async function generateSchedule({
   // في الأسابيع العادية: نطبق قواعد التغطية
   // ═══════════════════════════════════════════════════════════════════
   if (!shouldKeepSameShift) {
-    // لا يسمح بتجاوز العدد
-    if (morningList.length > settings.coverageMorning) {
-      const extra = morningList.splice(settings.coverageMorning);
-      eveningList = eveningList.concat(extra.map(c => ({ empId: c.empId, nextShift: "Evening" as ShiftType })));
-    } else if (morningList.length < settings.coverageMorning) {
-      const needed = settings.coverageMorning - morningList.length;
-      const toMove = eveningList.splice(0, needed);
-      morningList = morningList.concat(toMove.map(c => ({ empId: c.empId, nextShift: "Morning" as ShiftType })));
+    // ═══════════════════════════════════════════════════════════════════
+    // v2: توزيع كل الموظفات بنسبة التغطية المطلوبة
+    // - نحسب الثابتات/المقفلات ضمن التغطية (قبل كانت تنحسب فوق العدد)
+    // - ما نشيل أي موظفة من الجدول (قبل الزايدات كانوا يطيحون صباح بدون حساب)
+    // - إذا فيه نقص أو زيادة تتوزع على الشفتين بالنسبة
+    // ═══════════════════════════════════════════════════════════════════
+    let fixedM = 0;
+    let fixedE = 0;
+    for (const st of activeFixedShifts.values()) {
+      if (st === "Morning") fixedM++; else fixedE++;
     }
+    const needM = Math.max(0, settings.coverageMorning - fixedM);
+    const needE = Math.max(0, settings.coverageEvening - (tooqEmployee ? 1 : 0) - fixedE);
+    const nRot = morningList.length + eveningList.length;
+    const morningTarget = needM + needE > 0 ? Math.round(nRot * needM / (needM + needE)) : 0;
 
-    // لا يسمح بتجاوز العدد للمساء
-    if (eveningList.length > settings.coverageEvening - (tooqEmployee ? 1 : 0)) {
-      eveningList = eveningList.slice(0, settings.coverageEvening - (tooqEmployee ? 1 : 0));
+    // اللي ننقلهم: الأكثر أسابيع في الشفت اللي نطلعهم منه (عشان يبقى التناوب متوازن)
+    const weeksIn = (empId: string, st: ShiftType) => {
+      let n = 0;
+      for (const v of empWeeklyShift.get(empId)?.values() ?? []) if (v === st) n++;
+      return n;
+    };
+    if (morningList.length > morningTarget) {
+      morningList.sort((x, y) => weeksIn(x.empId, "Morning") - weeksIn(y.empId, "Morning"));
+      const extra = morningList.splice(morningTarget);
+      eveningList = eveningList.concat(extra.map(c => ({ empId: c.empId, nextShift: "Evening" as ShiftType })));
+    } else if (morningList.length < morningTarget) {
+      eveningList.sort((x, y) => weeksIn(y.empId, "Evening") - weeksIn(x.empId, "Evening"));
+      const toMove = eveningList.splice(0, morningTarget - morningList.length);
+      morningList = morningList.concat(toMove.map(c => ({ empId: c.empId, nextShift: "Morning" as ShiftType })));
     }
   }
 
@@ -700,7 +773,7 @@ export async function generateSchedule({
     if (s === "Morning") morningCount++;
     else eveningCount++;
   }
-  const actualEvening = eveningCount + (tooqEmployee ? 1 : 0);
+  const actualEvening = eveningCount; // توق موجودة في shiftMap أصلاً
   if (morningCount !== settings.coverageMorning || actualEvening !== settings.coverageEvening) {
     console.warn(`⚠️ الأسبوع ${weekIndex}: التغطية لا تطابق الإعدادات! صباح=${morningCount}/${settings.coverageMorning}، مساء=${actualEvening}/${settings.coverageEvening}`);
   } else {
@@ -769,186 +842,141 @@ export async function generateSchedule({
   
   // weekIndex -> empId -> dateISO
   const weeklyOffDays = new Map<number, Map<string, string>>();
-  
+
+  // ═══════════════════════════════════════════════════════════════════
+  // v2: الأسبوع المشترك مع الشهر السابق
+  // إذا الموظفة أخذت إجازتها (O) أو كانت V في جزء الأسبوع اللي في الشهر السابق،
+  // ما نعطيها إجازة ثانية في نفس الأسبوع
+  // ═══════════════════════════════════════════════════════════════════
+  const prevSharedWeekHadOff = new Set<string>();
+  if (hasSharedWeekAtStart) {
+    const ws = format(firstWeekStart, "yyyy-MM-dd");
+    const pe = format(prevMonthEnd, "yyyy-MM-dd");
+    const { data: prevRows } = await sb
+      .from("assignments")
+      .select("employee_id, date, symbol")
+      .gte("date", ws)
+      .lte("date", pe);
+    for (const r of prevRows || []) {
+      const sym = String(r.symbol || "").toUpperCase();
+      if (getDay(parseISO(r.date)) === 5) continue; // الجمعة للكل
+      if (sym === OFF || sym === VAC) prevSharedWeekHadOff.add(String(r.employee_id));
+    }
+    console.log(`[4] أخذوا إجازتهم في جزء الأسبوع من الشهر السابق: ${prevSharedWeekHadOff.size}`);
+  }
+
   for (const weekIndex of weeks) {
     const offMap = new Map<string, string>();
     weeklyOffDays.set(weekIndex, offMap);
-    
+
     const weekDays = weekDaysMap.get(weekIndex) || [];
-    
-    // أيام العمل (بدون الجمعة)
-    const workDays = weekDays.filter(d => getDay(d) !== 5);
-    
-    // أيام OFF المسموحة لغير مروة (الأحد=0 إلى الخميس=4 فقط، بدون السبت=6)
+    const workDays = weekDays.filter(d => getDay(d) !== 5); // بدون الجمعة
+    if (workDays.length === 0) continue;
+
+    // أيام OFF لغير مروة: الأحد(0) إلى الخميس(4)، بدون السبت
     const offDaysForOthers = workDays.filter(d => {
       const dow = getDay(d);
-      return dow >= 0 && dow <= 4; // الأحد، الإثنين، الثلاثاء، الأربعاء، الخميس
+      return dow >= 0 && dow <= 4;
     });
-    
-    if (workDays.length === 0) continue;
-    
-    // خلط أيام OFF عشوائياً (للموظفات غير مروة)
-    const shuffledOffDays = smartShuffle([...offDaysForOthers], actualSeed + weekIndex * 500);
-    
-    // تتبع عدد OFF لكل يوم
+
+    const shiftMapThisWeek = weeklyShifts.get(weekIndex) || new Map<string, ShiftType>();
+    const dayOrder = new Map<string, number>();
+    smartShuffle(offDaysForOthers.map(d => format(d, "yyyy-MM-dd")), actualSeed + weekIndex * 500)
+      .forEach((iso, i) => dayOrder.set(iso, i));
+
     const dayOffCount = new Map<string, number>();
-    for (const d of workDays) {
-      dayOffCount.set(format(d, "yyyy-MM-dd"), 0);
-    }
-    
-    // جميع الموظفات (عادية + between) - مخلوطة عشوائياً
+    const dayShiftOff = new Map<string, number>(); // `${date}_${shift}` → count
+    for (const d of workDays) dayOffCount.set(format(d, "yyyy-MM-dd"), 0);
+
+    const giveOff = (empId: string, iso: string) => {
+      offMap.set(empId, iso);
+      dayOffCount.set(iso, (dayOffCount.get(iso) || 0) + 1);
+      const sk = `${iso}_${shiftMapThisWeek.get(empId) ?? "Other"}`;
+      dayShiftOff.set(sk, (dayShiftOff.get(sk) || 0) + 1);
+    };
+
+    // اختيار أنسب يوم: أقل يوم فيه إجازات، ويفضّل يوم ما فيه إجازات من نفس شفتها
+    // (عشان النقص يتوزع على الأيام والشفتين بدل ما يتركز)
+    const pickDay = (empId: string): string | null => {
+      const shift = shiftMapThisWeek.get(empId) ?? "Other";
+      const candidates = offDaysForOthers
+        .map(d => format(d, "yyyy-MM-dd"))
+        .filter(iso => !isLockedWork(empId, iso));
+      if (candidates.length === 0) return null;
+      candidates.sort((x, y) => {
+        const ox = (dayOffCount.get(x) || 0) >= MAX_OFF_PER_DAY ? 1 : 0;
+        const oy = (dayOffCount.get(y) || 0) >= MAX_OFF_PER_DAY ? 1 : 0;
+        if (ox !== oy) return ox - oy;
+        const sx = dayShiftOff.get(`${x}_${shift}`) || 0;
+        const sy = dayShiftOff.get(`${y}_${shift}`) || 0;
+        if (sx !== sy) return sx - sy;
+        const cx = dayOffCount.get(x) || 0;
+        const cy = dayOffCount.get(y) || 0;
+        if (cx !== cy) return cx - cy;
+        return (dayOrder.get(x) ?? 0) - (dayOrder.get(y) ?? 0);
+      });
+      return candidates[0];
+    };
+
     const allEmpsForOff = [...regularEmployees];
     if (betweenEmployee) allEmpsForOff.push(betweenEmployee);
     const shuffledEmps = smartShuffle(allEmpsForOff, actualSeed + weekIndex * 700);
-    
-    // ═══════════════════════════════════════════════════════════════════
-    // أولاً: معالجة مروة (السبت OFF)
-    // ═══════════════════════════════════════════════════════════════════
-    if (marwaId) {
-      const marwaEmp = allEmpsForOff.find(e => String(e.id) === marwaId);
-      if (marwaEmp) {
-        // التحقق من عدم وجود Vacation
-        let marwaHasVacation = false;
-        for (const d of workDays) {
-          const dateISO = format(d, "yyyy-MM-dd");
-          if (vacationSet.has(`${marwaId}_${dateISO}`)) {
-            marwaHasVacation = true;
-            break;
-          }
-        }
-        
-        if (!marwaHasVacation) {
-          const saturday = workDays.find(d => getDay(d) === 6);
-          if (saturday) {
-            const saturdayISO = format(saturday, "yyyy-MM-dd");
-            const count = dayOffCount.get(saturdayISO) || 0;
-            if (count < MAX_OFF_PER_DAY) {
-              offMap.set(marwaId, saturdayISO);
-              dayOffCount.set(saturdayISO, count + 1);
-            } else {
-              // السبت ممتلئ - اختيار أقرب يوم متاح
-              for (const d of shuffledOffDays) {
-                const dateISO = format(d, "yyyy-MM-dd");
-                const c = dayOffCount.get(dateISO) || 0;
-                if (c < MAX_OFF_PER_DAY) {
-                  offMap.set(marwaId, dateISO);
-                  dayOffCount.set(dateISO, c + 1);
-                  break;
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-    
-    // ═══════════════════════════════════════════════════════════════════
-    // ثانياً: معالجة Tooq (OFF في أيام المساء فقط)
-    // ═══════════════════════════════════════════════════════════════════
-    if (tooqEmployee) {
-      // التحقق من عدم وجود Vacation
-      let tooqHasVacation = false;
-      for (const d of workDays) {
-        const dateISO = format(d, "yyyy-MM-dd");
-        if (vacationSet.has(`${TOOQ_ID}_${dateISO}`)) {
-          tooqHasVacation = true;
-          break;
-        }
-      }
-      
-      if (!tooqHasVacation && !offMap.has(TOOQ_ID)) {
-        // التحقق من طلب OFF مسبق
-        let tooqHasOffRequest = false;
-        for (const d of workDays) {
-          const dateISO = format(d, "yyyy-MM-dd");
-          if (offRequestSet.has(`${TOOQ_ID}_${dateISO}`)) {
-            const count = dayOffCount.get(dateISO) || 0;
-            if (count < MAX_OFF_PER_DAY) {
-              offMap.set(TOOQ_ID, dateISO);
-              dayOffCount.set(dateISO, count + 1);
-              tooqHasOffRequest = true;
-              break;
-            }
-          }
-        }
-        
-        // إذا لم يكن هناك طلب OFF، اختيار يوم عشوائي من أيام المساء فقط
-        if (!tooqHasOffRequest) {
-          // Tooq تحصل على OFF من الأحد-الخميس (أيام المساء)
-          // لأنها مسائية دائماً، كل أيام العمل هي أيام مساء لها
-          for (const d of shuffledOffDays) {
-            const dateISO = format(d, "yyyy-MM-dd");
-            const count = dayOffCount.get(dateISO) || 0;
-            if (count < MAX_OFF_PER_DAY) {
-              offMap.set(TOOQ_ID, dateISO);
-              dayOffCount.set(dateISO, count + 1);
-              break;
-            }
-          }
-        }
-      }
-    }
-    
-    // ═══════════════════════════════════════════════════════════════════
-    // ثالثاً: معالجة باقي الموظفات
-    // ═══════════════════════════════════════════════════════════════════
+
+    // 0) 🔒 O مقفلة من المسؤولة = إجازة الأسبوع
     for (const emp of shuffledEmps) {
       const empId = String(emp.id);
-      
-      // تخطي مروة (تم معالجتها)
-      if (empId === marwaId) continue;
-      
-      // تخطي Tooq (تم معالجتها)
-      if (empId === TOOQ_ID) continue;
-      
-      // تخطي إذا تم تعيين OFF بالفعل
-      if (offMap.has(empId)) continue;
-      
-      // 1. التحقق من وجود طلب OFF مسبق
-      let hasOffRequest = false;
       for (const d of workDays) {
-        const dateISO = format(d, "yyyy-MM-dd");
-        if (offRequestSet.has(`${empId}_${dateISO}`)) {
-          const count = dayOffCount.get(dateISO) || 0;
-          if (count < MAX_OFF_PER_DAY) {
-            offMap.set(empId, dateISO);
-            dayOffCount.set(dateISO, count + 1);
-            hasOffRequest = true;
-            break;
-          }
-        }
+        const iso = format(d, "yyyy-MM-dd");
+        if (lockMap.get(`${empId}_${iso}`) === OFF) { giveOff(empId, iso); break; }
       }
-      if (hasOffRequest) continue;
-      
-      // 2. التحقق من وجود إجازة V - لا تعطى OFF إضافي
-      let hasVacation = false;
+    }
+
+    // هل تحتاج إجازة أسبوعية؟
+    const isFirstWeek = weekIndex === weeks[0];
+    const needsOff = (empId: string) => {
+      if (offMap.has(empId)) return false;
+      if (workDays.some(d => isOnVacation(empId, format(d, "yyyy-MM-dd")))) return false;
+      if (isFirstWeek && hasSharedWeekAtStart && prevSharedWeekHadOff.has(empId)) return false;
+      return true;
+    };
+
+    // 1) مروة: السبت دائماً (إلا إذا المسؤولة قفلت السبت دوام)
+    if (marwaId && allEmpsForOff.some(e => String(e.id) === marwaId) && needsOff(marwaId)) {
+      const saturday = workDays.find(d => getDay(d) === 6);
+      const satISO = saturday ? format(saturday, "yyyy-MM-dd") : null;
+      if (satISO && !isLockedWork(marwaId, satISO)) {
+        giveOff(marwaId, satISO);
+      } else if (offDaysForOthers.length > 0) {
+        const iso = pickDay(marwaId);
+        if (iso) giveOff(marwaId, iso);
+      }
+    }
+
+    // 2) طلبات OFF المسبقة تنحترم دائماً
+    for (const emp of shuffledEmps) {
+      const empId = String(emp.id);
+      if (!needsOff(empId)) continue;
       for (const d of workDays) {
-        const dateISO = format(d, "yyyy-MM-dd");
-        if (vacationSet.has(`${empId}_${dateISO}`)) {
-          hasVacation = true;
-          break;
-        }
-      }
-      if (hasVacation) continue;
-      
-      // 3. اختيار يوم OFF عشوائي من الأحد-الخميس فقط
-      for (const d of shuffledOffDays) {
-        const dateISO = format(d, "yyyy-MM-dd");
-        const count = dayOffCount.get(dateISO) || 0;
-        if (count < MAX_OFF_PER_DAY) {
-          offMap.set(empId, dateISO);
-          dayOffCount.set(dateISO, count + 1);
+        const iso = format(d, "yyyy-MM-dd");
+        if (offRequestSet.has(`${empId}_${iso}`) && !isLockedWork(empId, iso)) {
+          giveOff(empId, iso);
           break;
         }
       }
     }
-    
-    // طباعة ملخص الأسبوع
+
+    // 3) الباقي: كل موظفة تاخذ إجازة أسبوعية (مضمونة)
+    let noDay = 0;
+    for (const emp of shuffledEmps) {
+      const empId = String(emp.id);
+      if (!needsOff(empId)) continue;
+      const iso = pickDay(empId);
+      if (iso) giveOff(empId, iso); else noDay++;
+    }
+
     const offCounts: Record<string, number> = {};
-    for (const [day, count] of dayOffCount) {
-      if (count > 0) offCounts[day] = count;
-    }
-    console.log(`    - الأسبوع ${weekIndex}: ${Object.entries(offCounts).map(([d, c]) => `${d}=${c}`).join(', ')}`);
+    for (const [day, count] of dayOffCount) if (count > 0) offCounts[day] = count;
+    console.log(`    - الأسبوع ${weekIndex}: ${Object.entries(offCounts).map(([d, c]) => `${d}=${c}`).join(', ')}${noDay ? ` (⚠️ ${noDay} بدون يوم متاح)` : ''}`);
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -969,12 +997,13 @@ export async function generateSchedule({
     // ═══════════════════════════════════════════════════════════════════
     if (dow === 5) {
       for (const emp of allEmployees) {
+        const lockedFri = lockMap.get(`${String(emp.id)}_${dateISO}`) ?? OFF;
         rows.push({
           month_id: monthRow.id,
           employee_id: String(emp.id),
           date: dateISO,
-          symbol: OFF,
-          code: OFF
+          symbol: lockedFri,
+          code: lockedFri
         });
       }
       continue;
@@ -988,7 +1017,6 @@ export async function generateSchedule({
     // ═══════════════════════════════════════════════════════════════════
     for (const emp of allEmployees) {
       const empId = String(emp.id);
-      const empIdNum = Number(emp.id);
       let symbol: string;
       
       // 🔒 HARD RULE 1: توق → دائماً Evening (بالID الفعلي من DB)
@@ -1038,6 +1066,10 @@ export async function generateSchedule({
         }
       }
       
+      // 🔒 الخلية المقفلة لها الكلمة الأخيرة
+      const lockedSym = lockMap.get(`${empId}_${dateISO}`);
+      if (lockedSym !== undefined) symbol = lockedSym;
+
       rows.push({
         month_id: monthRow.id,
         employee_id: String(emp.id),
@@ -1120,18 +1152,17 @@ export async function generateSchedule({
   
   console.log(`\n[6] التحقق من التغطية...`);
   
-  const morningSymbols = Object.values(MORNING_SHIFTS);
-  const eveningSymbols = Object.values(EVENING_SHIFTS);
-  
   let issues = 0;
+  const coverageByDay: { date: string; morning: number; evening: number }[] = [];
   
   for (const day of allDays) {
     const dateISO = format(day, "yyyy-MM-dd");
     if (getDay(day) === 5) continue;
     
     const dayRows = rows.filter(r => r.date === dateISO);
-    const mCount = dayRows.filter(r => morningSymbols.includes(r.symbol)).length;
-    const eCount = dayRows.filter(r => eveningSymbols.includes(r.symbol)).length;
+    const mCount = dayRows.filter(r => classifySymbol(r.symbol) === "Morning").length;
+    const eCount = dayRows.filter(r => classifySymbol(r.symbol) === "Evening").length;
+    coverageByDay.push({ date: dateISO, morning: mCount, evening: eCount });
     
     if (mCount !== settings.coverageMorning) {
       console.log(`    ⚠️ ${dateISO}: صباح=${mCount}/${settings.coverageMorning}`);
@@ -1178,9 +1209,10 @@ export async function generateSchedule({
   // HARD RULE 1: توق دائماً Evening
   if (tooqEmployee) {
     const tooqId = String(tooqEmployee.id);
-    const tooqAssignments = rows.filter(r => r.employee_id === tooqId && getDay(new Date(r.date)) !== 5);
+    const tooqAssignments = rows.filter(r => r.employee_id === tooqId && getDay(parseISO(r.date)) !== 5);
     const tooqNonEvening = tooqAssignments.filter(r => 
-      r.symbol !== VAC && r.symbol !== OFF && !Object.values(EVENING_SHIFTS).includes(r.symbol)
+      !lockMap.has(`${tooqId}_${r.date}`) && // المقفلة = قرار المسؤولة
+      r.symbol !== VAC && r.symbol !== OFF && classifySymbol(r.symbol) !== "Evening"
     );
     if (tooqNonEvening.length > 0) {
       throw new Error(`❌ HARD RULE VIOLATION: توق (${tooqEmployee.name}) لديها ${tooqNonEvening.length} شفت غير Evening!`);
@@ -1192,8 +1224,8 @@ export async function generateSchedule({
   // HARD RULE 2: مروة كل سبت OFF
   if (marwaEmployee) {
     const mId = String(marwaEmployee.id);
-    const marwaSaturdays = rows.filter(r => r.employee_id === mId && getDay(new Date(r.date)) === 6);
-    const marwaNonOff = marwaSaturdays.filter(r => r.symbol !== OFF);
+    const marwaSaturdays = rows.filter(r => r.employee_id === mId && getDay(parseISO(r.date)) === 6);
+    const marwaNonOff = marwaSaturdays.filter(r => r.symbol !== OFF && !lockMap.has(`${mId}_${r.date}`));
     if (marwaNonOff.length > 0) {
       throw new Error(`❌ HARD RULE VIOLATION: مروة (${marwaEmployee.name}) لديها ${marwaNonOff.length} سبت غير OFF!`);
     } else {
@@ -1213,7 +1245,7 @@ export async function generateSchedule({
       // البحث عن أول يوم عمل للموظف في الشهر الجديد (ليس جمعة)
       const firstWorkDay = rows.find(r =>
         r.employee_id === empId &&
-        getDay(new Date(r.date)) !== 5 && // ليس جمعة
+        getDay(parseISO(r.date)) !== 5 && // ليس جمعة
         r.symbol !== OFF &&
         r.symbol !== VAC &&
         r.symbol !== BETWEEN
@@ -1296,7 +1328,9 @@ export async function generateSchedule({
       betweenEmployee: betweenEmployee?.name || null,
       weeks: weeks.length,
       totalAssignments: rows.length,
-      issues
+      issues,
+      lockedCells: lockMap.size,
+      coverageByDay
     }
   };
 }

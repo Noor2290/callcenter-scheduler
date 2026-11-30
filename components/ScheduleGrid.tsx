@@ -44,8 +44,29 @@ function getMonthName(m: number): string {
   return MONTH_NAMES[m - 1] || '';
 }
 
+// تصنيف الرمز (نفس منطق السيرفر): MA4 مسائي
+function classifySymbol(symbol: string): 'M' | 'E' | null {
+  const u = (symbol || '').toUpperCase().trim();
+  if (!u) return null;
+  if (u === 'MA4') return 'E';
+  if (u.startsWith('M') || u === 'PT4') return 'M';
+  if (u.startsWith('E') || u === 'PT5') return 'E';
+  return null;
+}
+
+type EditLog = Record<string, { from: string; to: string }>; // "empId|date" → {from, to}
+const cellKey = (empId: string, iso: string) => `${empId}|${iso}`;
+const ymOf = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}`;
+
 export default function ScheduleGrid() {
   const [settings, setSettings] = useState<{ year?: number; month?: number }>({});
+  const [coverage, setCoverage] = useState<{ morning?: number; evening?: number }>({});
+  // 🔒 v2: الخلايا المقفلة + سجل التعديلات اليدوية
+  const [locks, setLocks] = useState<Set<string>>(new Set());
+  const [editLog, setEditLog] = useState<EditLog>({});
+  const [lockMode, setLockMode] = useState(false);
+  const [showReport, setShowReport] = useState(false);
+  const [allReport, setAllReport] = useState<any>(null);
   const [data, setData] = useState<MonthData | null>(null);
   const [grid, setGrid] = useState<Record<string, Record<string, string>>>({}); // empId -> dateISO -> symbol (local edits only)
   const [gridOriginal, setGridOriginal] = useState<Record<string, Record<string, string>>>({}); // snapshot from server
@@ -61,7 +82,10 @@ export default function ScheduleGrid() {
 
   // load settings for year/month
   useEffect(() => {
-    fetch('/api/settings').then((r) => r.json()).then((s) => setSettings({ year: s.year, month: s.month }));
+    fetch('/api/settings').then((r) => r.json()).then((s) => {
+      setSettings({ year: s.year, month: s.month });
+      setCoverage({ morning: s.coverageMorning, evening: s.coverageEvening });
+    });
   }, []);
   
   // ✨ AUTO GENERATION: توليد تلقائي عند فتح الصفحة
@@ -106,6 +130,64 @@ export default function ScheduleGrid() {
     setGridOriginal(JSON.parse(JSON.stringify(g)));
   }
 
+  // ═══════════════════════════════════════════════════════════════════
+  // v2: الأقفال وسجل التعديلات (تنحفظ مع الجدول)
+  // ═══════════════════════════════════════════════════════════════════
+  async function loadMeta(year: number, month: number) {
+    try {
+      const res = await fetch(`/api/schedule/meta/${year}/${month}`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      setLocks(new Set<string>(json.locks || []));
+      setEditLog(json.editLog || {});
+    } catch {
+      setLocks(new Set());
+      setEditLog({});
+    }
+  }
+
+  function resetMeta() {
+    setLocks(new Set());
+    setEditLog({});
+    setLockMode(false);
+  }
+
+  async function saveMeta(year: number, month: number) {
+    const ym = ymOf(year, month);
+    const inMonth = (k: string) => (k.split('|')[1] || '').startsWith(ym);
+    const lockList = [...locks].filter(inMonth);
+    const log: EditLog = {};
+    for (const [k, v] of Object.entries(editLog)) if (inMonth(k)) log[k] = v;
+    await fetch(`/api/schedule/meta/${year}/${month}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ locks: lockList, editLog: log }),
+    });
+  }
+
+  function toggleLock(empId: string, iso: string) {
+    const k = cellKey(empId, iso);
+    setLocks((prev) => {
+      const next = new Set(prev);
+      if (next.has(k)) next.delete(k); else next.add(k);
+      return next;
+    });
+  }
+
+  function clearAllLocks() {
+    setLocks(new Set());
+    setMsg('🔓 تم فك كل الأقفال');
+  }
+
+  async function loadAllReport() {
+    try {
+      const res = await fetch('/api/schedule/meta/report');
+      setAllReport(await res.json());
+    } catch {
+      setAllReport({ error: true });
+    }
+  }
+
   // ✨ AUTO GENERATION: دالة التوليد التلقائي
   async function autoGenerateSchedule() {
     setMsg('🔄 جاري إنشاء جدول العمل...');
@@ -125,6 +207,7 @@ export default function ScheduleGrid() {
         if (isComplete) {
           updateGridFromData(savedJson);
           setIsPreviewMode(false);
+          await loadMeta(settings.year!, settings.month!);
           setMsg('✅ تم تحميل الجدول المحفوظ');
         } else {
           // الجدول المحفوظ ناقص - توليد جديد
@@ -244,12 +327,25 @@ export default function ScheduleGrid() {
           variationStrategy: strategy,
           variationOffset: offset,
           firstWeekShifts,
-          lastWeekShifts
+          lastWeekShifts,
+          // 🔒 الخلايا المقفلة: النظام ما يغيّرها ويرتّب الباقي حولها
+          lockedCells: [...locks]
+            .map((k) => {
+              const [employee_id, date] = k.split('|');
+              return { employee_id, date, symbol: grid[employee_id]?.[date] ?? '' };
+            })
+            .filter((c) => c.symbol && c.date.startsWith(ymOf(year, month)))
         })
       });
       
       const json = await res.json();
       if (json.error) throw new Error(json.error);
+      // التعديلات غير المقفلة انتهت لأن النظام أعاد توليدها
+      setEditLog((prev) => {
+        const next: EditLog = {};
+        for (const [k, v] of Object.entries(prev)) if (locks.has(k)) next[k] = v;
+        return next;
+      });
       
       // دائماً اعرض الجدول بعد التوليد حتى لو ناقص أو فيه تحذير
       updateGridFromData(json);
@@ -265,7 +361,8 @@ export default function ScheduleGrid() {
         setMsg('⚠️ تم التوليد لكن لا توجد بيانات كافية للجدول (راجع الإعدادات أو الموظفات)');
       } else {
         const strategyText = strategy ? ` (${getStrategyDescription(strategy)})` : '';
-        setMsg(`✨ تم توليد جدول جديد بنجاح${strategyText}!`);
+        const lockText = json.debug?.lockedCells ? ` مع الحفاظ على ${json.debug.lockedCells} خلية مقفلة 🔒` : '';
+        setMsg(`✨ تم توليد جدول جديد بنجاح${strategyText}${lockText}!`);
       }
     } catch (err: any) {
       setMsg('❌ خطأ: ' + (err.message || 'غير معروف'));
@@ -286,6 +383,7 @@ export default function ScheduleGrid() {
       }
       updateGridFromData(json);
       setIsPreviewMode(false);
+      await loadMeta(year, month);
       // تحديث الشهر/السنة المعروضة
       setSettings(prev => ({ ...prev, year, month }));
       setMsg(`✅ تم تحميل جدول ${year}/${month}`);
@@ -363,6 +461,8 @@ export default function ScheduleGrid() {
       const json = await res.json();
       if (!res.ok || json.error) throw new Error(json.error || 'فشل الحفظ');
       
+      await saveMeta(settings.year, settings.month);
+
       // تحديث الحالة
       setIsPreviewMode(false);
       setGridOriginal(JSON.parse(JSON.stringify(grid)));
@@ -466,6 +566,7 @@ export default function ScheduleGrid() {
         if (scheduleRes.ok && scheduleJson.assignments) {
           setData(scheduleJson);
           updateGridFromData(scheduleJson);
+          resetMeta();
           setIsPreviewMode(false);
           setMsg(`✅ تم استيراد جدول ${getMonthName(json.month)} ${json.year} بنجاح (${json.employees} موظفة، ${json.imported} خلية)`);
         } else {
@@ -481,6 +582,9 @@ export default function ScheduleGrid() {
 
   function saveChanges() {
     if (!settings.year || !settings.month) { setMsg('حدد السنة/الشهر أولاً'); return; }
+    // 🐛 v2: إذا الجدول المعروض معاينة ما انحفظت، نحفظه كامل
+    // (قبل كان يحفظ الخلايا المعدّلة بس، والباقي يطلع فاضي عند التحميل)
+    if (isPreviewMode) { saveCurrentScheduleToDb(); return; }
     const changes: { employee_id: string; date: string; symbol: string }[] = [];
     for (const empId of Object.keys(grid)) {
       const row = grid[empId] || {};
@@ -503,6 +607,7 @@ export default function ScheduleGrid() {
       });
       const json = await res.json();
       if (!res.ok) { setMsg(json.error || 'فشل الحفظ'); return; }
+      await saveMeta(settings.year!, settings.month!);
       setMsg('✅ تم حفظ التعديلات');
       // تحديث الـ grid الأصلي بدون إعادة تحميل
       setGridOriginal(JSON.parse(JSON.stringify(grid)));
@@ -510,8 +615,40 @@ export default function ScheduleGrid() {
   }
 
   function setCell(empId: string, dateISO: string, value: string) {
+    const k = cellKey(empId, dateISO);
+    const before = grid[empId]?.[dateISO] ?? '';
     setGrid((g) => ({ ...g, [empId]: { ...(g[empId] || {}), [dateISO]: value } }));
+    // سجل التعديل: "from" = قيمة النظام قبل أول تعديل
+    setEditLog((prev) => {
+      const from = prev[k]?.from ?? before;
+      const next = { ...prev };
+      if (value === from) delete next[k]; else next[k] = { from, to: value };
+      return next;
+    });
+    // 🔒 أي خلية تعدّلها المسؤولة تنقفل تلقائياً (إعادة التوليد تحترمها)
+    setLocks((prev) => {
+      const next = new Set(prev);
+      if (value) next.add(k); else next.delete(k);
+      return next;
+    });
   }
+
+  // ملخص التغطية لكل يوم (يتحدث مباشرة مع أي تعديل)
+  const coverageRow = useMemo(() => {
+    const out: Record<string, { m: number; e: number }> = {};
+    for (const empId of Object.keys(grid)) {
+      for (const [iso, sym] of Object.entries(grid[empId] || {})) {
+        const c = classifySymbol(String(sym));
+        if (!out[iso]) out[iso] = { m: 0, e: 0 };
+        if (c === 'M') out[iso].m++;
+        else if (c === 'E') out[iso].e++;
+      }
+    }
+    return out;
+  }, [grid]);
+
+  const reqM = coverage.morning ?? data?.debug?.coverageMorning ?? 0;
+  const reqE = coverage.evening ?? data?.debug?.coverageEvening ?? 0;
 
   const headerDays = useMemo(() => {
     if (!settings.year || !settings.month) return [] as string[];
@@ -541,6 +678,28 @@ export default function ScheduleGrid() {
               <span className="w-px h-4 bg-slate-200 shrink-0"></span>
               <span className="text-sm text-amber-700 font-medium">☀️ صباح: {data.debug.coverageMorning}</span>
               <span className="text-sm text-blue-600 font-medium">🌙 مساء: {data.debug.coverageEvening}</span>
+            </>
+          )}
+          {(() => {
+            if (!reqM && !reqE) return null;
+            let shortDays = 0;
+            for (const [iso, c] of Object.entries(coverageRow)) {
+              if (new Date(iso + 'T12:00:00').getDay() === 5) continue;
+              if (c.m < reqM || c.e < reqE) shortDays++;
+            }
+            return (
+              <>
+                <span className="w-px h-4 bg-slate-200 shrink-0"></span>
+                <span className={`text-sm font-medium ${shortDays ? 'text-red-600' : 'text-green-600'}`}>
+                  {shortDays ? `⚠️ ${shortDays} يوم فيه نقص تغطية` : '✓ التغطية مكتملة'}
+                </span>
+              </>
+            );
+          })()}
+          {locks.size > 0 && (
+            <>
+              <span className="w-px h-4 bg-slate-200 shrink-0"></span>
+              <span className="text-sm text-violet-700 font-medium">🔒 {locks.size} خلية مقفلة</span>
             </>
           )}
           <div className="ms-auto">
@@ -624,6 +783,7 @@ export default function ScheduleGrid() {
             const json = await res.json();
             if (res.ok && json && json.assignments) {
               setSettings({ year: nextYear, month: nextMonth });
+              resetMeta();
               setData(json);
               updateGridFromData(json);
               setIsPreviewMode(true);
@@ -690,6 +850,34 @@ export default function ScheduleGrid() {
           <span>✏️</span>
           <span>حفظ التعديلات</span>
         </button>
+
+        <div className="h-6 w-px bg-slate-200"></div>
+
+        {/* 🔒 v2: وضع القفل */}
+        <button
+          onClick={() => setLockMode((v) => !v)}
+          className={`inline-flex items-center gap-2 h-9 px-4 text-sm font-medium rounded-lg transition-colors ${lockMode ? 'bg-violet-600 text-white' : 'bg-violet-100 text-violet-800 hover:bg-violet-200'}`}
+          title="اضغطي على أي خلية لقفلها أو فكها. الخلايا المعدّلة تنقفل تلقائياً"
+        >
+          <span>🔒</span>
+          <span>{lockMode ? 'وضع القفل: شغّال' : 'قفل/فك خلايا'}</span>
+        </button>
+        {locks.size > 0 && (
+          <button
+            onClick={clearAllLocks}
+            className="inline-flex items-center gap-2 h-9 px-4 text-sm font-medium rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
+          >
+            <span>🔓</span>
+            <span>فك كل الأقفال</span>
+          </button>
+        )}
+        <button
+          onClick={() => { setShowReport((v) => !v); if (!allReport) loadAllReport(); }}
+          className="inline-flex items-center gap-2 h-9 px-4 text-sm font-medium rounded-lg bg-amber-100 text-amber-900 hover:bg-amber-200 transition-colors"
+        >
+          <span>📝</span>
+          <span>تقرير التعديلات</span>
+        </button>
         
         <div className="h-6 w-px bg-slate-200"></div>
         
@@ -735,6 +923,53 @@ export default function ScheduleGrid() {
           <span>{msg.replace(/^[✅❌]\s*/, '')}</span>
         </div>
       )}
+
+      {lockMode && (
+        <div className="text-sm px-4 py-2.5 rounded-lg bg-violet-50 text-violet-800 border border-violet-200">
+          🔒 وضع القفل شغّال: اضغطي على أي خلية لقفلها أو فكها. بعدها اضغطي "توليد جدول جديد" والنظام يرتّب الباقي حول الخلايا المقفلة.
+        </div>
+      )}
+
+      {showReport && (() => {
+        const entries = Object.entries(editLog);
+        const byChange = new Map<string, number>();
+        const byEmp = new Map<string, number>();
+        const nameOf = new Map((data?.employees || []).map((e) => [String(e.id), e.name]));
+        for (const [k, v] of entries) {
+          const ch = `${v.from || '—'} → ${v.to || '—'}`;
+          byChange.set(ch, (byChange.get(ch) || 0) + 1);
+          const n = nameOf.get(k.split('|')[0]) || k.split('|')[0];
+          byEmp.set(n, (byEmp.get(n) || 0) + 1);
+        }
+        const sorted = (m: Map<string, number>) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
+        return (
+          <div className="p-4 bg-white rounded-xl border border-amber-200 shadow-sm space-y-4 text-sm" dir="rtl">
+            <div className="font-bold text-slate-800">📝 تعديلات هذا الشهر على اللي ولّده النظام: {entries.length} خلية</div>
+            {entries.length === 0 ? (
+              <div className="text-slate-500">ما فيه تعديلات يدوية.</div>
+            ) : (
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div>
+                  <div className="font-semibold mb-1 text-slate-600">أكثر التغييرات</div>
+                  {sorted(byChange).map(([l, c]) => <div key={l} className="flex justify-between border-b border-slate-100 py-1"><span dir="ltr">{l}</span><b>{c}</b></div>)}
+                </div>
+                <div>
+                  <div className="font-semibold mb-1 text-slate-600">حسب الموظفة</div>
+                  {sorted(byEmp).map(([l, c]) => <div key={l} className="flex justify-between border-b border-slate-100 py-1"><span>{l}</span><b>{c}</b></div>)}
+                </div>
+              </div>
+            )}
+            {allReport?.topEmployeeChanges?.length > 0 && (
+              <div>
+                <div className="font-semibold mb-1 text-slate-600">كل الأشهر المحفوظة: التعديلات المتكررة (كل وحدة منها ممكن تصير قاعدة في النظام)</div>
+                {allReport.topEmployeeChanges.map((r: { label: string; count: number }) => (
+                  <div key={r.label} className="flex justify-between border-b border-slate-100 py-1"><span dir="ltr">{r.label}</span><b>{r.count}</b></div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {!data ? (
         <div className="flex flex-col items-center justify-center py-12 text-slate-400">
@@ -783,12 +1018,19 @@ export default function ScheduleGrid() {
                       colorClass += 'shift-evening';
                     }
 
+                    const isLocked = locks.has(cellKey(String(emp.id), iso));
                     return (
-                      <td key={idx} className={`p-0 text-center border-l border-slate-100 ${colorClass}`}>
+                      <td
+                        key={idx}
+                        className={`p-0 text-center border-l border-slate-100 relative ${colorClass} ${isLocked ? 'outline outline-2 -outline-offset-2 outline-violet-500' : ''}`}
+                        onClick={lockMode ? () => toggleLock(String(emp.id), iso) : undefined}
+                      >
+                        {isLocked && <span className="absolute top-0 right-0 text-[8px] leading-none pointer-events-none">🔒</span>}
                         <input
-                          className="w-full text-center py-2 px-1 border-0 focus:ring-2 focus:ring-teal-500 focus:ring-inset bg-transparent font-medium text-slate-700"
+                          className={`w-full text-center py-2 px-1 border-0 focus:ring-2 focus:ring-teal-500 focus:ring-inset bg-transparent font-medium text-slate-700 ${lockMode ? 'cursor-pointer pointer-events-none' : ''}`}
                           value={val}
-                          onChange={(e)=>setCell(emp.id, iso, e.target.value.toUpperCase())}
+                          readOnly={lockMode}
+                          onChange={(e)=>setCell(String(emp.id), iso, e.target.value.toUpperCase())}
                         />
                       </td>
                     );
@@ -796,6 +1038,28 @@ export default function ScheduleGrid() {
                 </tr>
               ))}
             </tbody>
+            {(reqM > 0 || reqE > 0) && (
+              <tfoot>
+                {([['M', '☀️ صباح', reqM], ['E', '🌙 مساء', reqE]] as const).map(([kind, label, req]) => (
+                  <tr key={kind}>
+                    <td className="p-2 whitespace-nowrap text-left font-bold text-slate-700 sticky right-0 bg-slate-100 z-10">{label}</td>
+                    <td className="p-2 text-center text-slate-500 text-xs font-semibold">{req}</td>
+                    {headerDays.map((dStr) => {
+                      const iso = toISO(data.month.year, data.month.month, Number(dStr));
+                      const isFri = new Date(data.month.year, data.month.month - 1, Number(dStr)).getDay() === 5;
+                      const c = coverageRow[iso] || { m: 0, e: 0 };
+                      const n = kind === 'M' ? c.m : c.e;
+                      const short = !isFri && n < req;
+                      return (
+                        <td key={dStr} style={short ? { backgroundColor: '#fee2e2' } : undefined} className={`p-2 text-center text-xs font-bold ${isFri ? 'text-slate-300' : short ? 'text-red-700' : 'text-green-700'}`}>
+                          {isFri ? '-' : n}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tfoot>
+            )}
           </table>
         </div>
       )}
