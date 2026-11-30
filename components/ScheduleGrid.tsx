@@ -47,6 +47,9 @@ function getMonthName(m: number): string {
 // تصنيف الرمز حسب أوقات الشفتات المعتمدة (نفس منطق السيرفر)
 // صباح: MA1 MA2 M2 PT4 PT3 · مساء: EA1 E1 E2 E4 PT5 MA4 · بين: B B1 BT1 BT2 MA3
 const MID_SHIFTS = ['B', 'B1', 'BT1', 'BT2', 'MA3'];
+// 🌃 لازم 4 لين الساعة 11 (EA1 14-23 · E4 15-23)
+const LATE_SHIFTS = ['EA1', 'E4'];
+const LATE_MIN = 4;
 function classifySymbol(symbol: string): 'M' | 'E' | 'B' | null {
   const u = (symbol || '').toUpperCase().trim();
   if (!u) return null;
@@ -638,11 +641,12 @@ export default function ScheduleGrid() {
 
   // ملخص التغطية لكل يوم (يتحدث مباشرة مع أي تعديل)
   const coverageRow = useMemo(() => {
-    const out: Record<string, { m: number; e: number; b: number }> = {};
+    const out: Record<string, { m: number; e: number; b: number; l: number }> = {};
     for (const empId of Object.keys(grid)) {
       for (const [iso, sym] of Object.entries(grid[empId] || {})) {
         const c = classifySymbol(String(sym));
-        if (!out[iso]) out[iso] = { m: 0, e: 0, b: 0 };
+        if (!out[iso]) out[iso] = { m: 0, e: 0, b: 0, l: 0 };
+        if (LATE_SHIFTS.includes(String(sym).toUpperCase())) out[iso].l++;
         if (c === 'M') out[iso].m++;
         else if (c === 'E') out[iso].e++;
         else if (c === 'B') out[iso].b++;
@@ -689,7 +693,7 @@ export default function ScheduleGrid() {
             let shortDays = 0;
             for (const [iso, c] of Object.entries(coverageRow)) {
               if (new Date(iso + 'T12:00:00').getDay() === 5) continue;
-              if (c.m < reqM || c.e < reqE) shortDays++;
+              if (c.m < reqM || c.e < reqE || c.l < LATE_MIN) shortDays++;
             }
             return (
               <>
@@ -1044,15 +1048,15 @@ export default function ScheduleGrid() {
             </tbody>
             {(reqM > 0 || reqE > 0) && (
               <tfoot>
-                {([['M', '☀️ صباح', reqM], ['E', '🌙 مساء', reqE], ['B', '🕛 بين', 0]] as const).map(([kind, label, req]) => (
+                {([['M', '☀️ صباح', reqM], ['E', '🌙 مساء', reqE], ['L', '🌃 لين 11', LATE_MIN], ['B', '🕛 بين', 0]] as const).map(([kind, label, req]) => (
                   <tr key={kind}>
                     <td className="p-2 whitespace-nowrap text-left font-bold text-slate-700 sticky right-0 bg-slate-100 z-10">{label}</td>
                     <td className="p-2 text-center text-slate-500 text-xs font-semibold">{req || '-'}</td>
                     {headerDays.map((dStr) => {
                       const iso = toISO(data.month.year, data.month.month, Number(dStr));
                       const isFri = new Date(data.month.year, data.month.month - 1, Number(dStr)).getDay() === 5;
-                      const c = coverageRow[iso] || { m: 0, e: 0, b: 0 };
-                      const n = kind === 'M' ? c.m : kind === 'E' ? c.e : c.b;
+                      const c = coverageRow[iso] || { m: 0, e: 0, b: 0, l: 0 };
+                      const n = kind === 'M' ? c.m : kind === 'E' ? c.e : kind === 'L' ? c.l : c.b;
                       const short = !isFri && req > 0 && n < req;
                       return (
                         <td key={dStr} style={short ? { backgroundColor: '#fee2e2' } : undefined} className={`p-2 text-center text-xs font-bold ${isFri ? 'text-slate-300' : short ? 'text-red-700' : kind === 'B' ? 'text-orange-700' : 'text-green-700'}`}>

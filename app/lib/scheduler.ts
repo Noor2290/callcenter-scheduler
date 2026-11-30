@@ -92,6 +92,12 @@ const EVENING_SHIFTS: Record<string, string> = {
 };
 
 const MARWA_NAME = "Marwa Alrehaili"; // اسم مروة للبحث
+
+// 🌃 تغطية آخر الليل: لازم 4 موظفات لين الساعة 11 كل يوم
+// الشفتات اللي تنتهي 11: EA1 (أساسيات 14-23) و E4 (تمهير 15-23)
+// إذا الأساسيات ما يكفون، نحوّل موظفات تمهير من E2 (14-22) إلى E4
+const LATE_SHIFTS = ["EA1", "E4"];
+const LATE_MIN = 4;
 const MAX_OFF_PER_DAY = 2;
 
 // 🔒 HARD RULES - قواعد ثابتة غير قابلة للتغيير
@@ -1150,6 +1156,46 @@ export async function generateSchedule({
   } else {
     console.log(`    ✅ جميع الخلايا ممتلئة - لا حاجة للإصلاح`);
   }
+
+  // ═══════════════════════════════════════════════════════════════════════
+  // الخطوة 5.7: 🌃 تغطية آخر الليل (لين 11) — نسد النقص بموظفات تمهير (E2 → E4)
+  // الأولوية: اللي أخذت E4 هذا الأسبوع (عشان ما يتنطط شفتها)، بعدها الأقل E4 في الشهر (عدل)
+  // ═══════════════════════════════════════════════════════════════════════
+  const traineeIds = new Set(
+    allEmployees.filter(e => e.employment_type === "Trainee").map(e => String(e.id))
+  );
+  const e4Count = new Map<string, number>();
+  const e4ThisWeek = new Set<string>();
+  let lateWeek = -1;
+  let lateShortDays = 0;
+  for (const day of allDays) {
+    if (getDay(day) === 5) continue;
+    const iso = format(day, "yyyy-MM-dd");
+    const wk = getWeekIndex(day, monthStart);
+    if (wk !== lateWeek) { e4ThisWeek.clear(); lateWeek = wk; }
+
+    const dayRows = rows.filter(r => r.date === iso);
+    let late = dayRows.filter(r => LATE_SHIFTS.includes(String(r.symbol).toUpperCase())).length;
+    if (late >= LATE_MIN) continue;
+
+    const candidates = dayRows.filter(r =>
+      r.symbol === "E2" && traineeIds.has(r.employee_id) && !lockMap.has(`${r.employee_id}_${iso}`)
+    );
+    candidates.sort((a, b) =>
+      (e4ThisWeek.has(a.employee_id) ? 0 : 1) - (e4ThisWeek.has(b.employee_id) ? 0 : 1) ||
+      (e4Count.get(a.employee_id) || 0) - (e4Count.get(b.employee_id) || 0)
+    );
+    for (const r of candidates) {
+      if (late >= LATE_MIN) break;
+      r.symbol = "E4";
+      r.code = "E4";
+      late++;
+      e4ThisWeek.add(r.employee_id);
+      e4Count.set(r.employee_id, (e4Count.get(r.employee_id) || 0) + 1);
+    }
+    if (late < LATE_MIN) lateShortDays++;
+  }
+  console.log(`[5.7] تغطية لين 11: ${lateShortDays ? `⚠️ ${lateShortDays} يوم أقل من ${LATE_MIN}` : `✅ ${LATE_MIN} كل يوم`}`);
 
   // ═══════════════════════════════════════════════════════════════════════
   // الخطوة 6: VALIDATION - التحقق الإلزامي
