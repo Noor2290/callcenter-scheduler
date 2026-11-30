@@ -30,7 +30,7 @@ export default function EmployeesTable() {
   // شريط إضافة سريع بالاسم فقط
   const [quickName, setQuickName] = useState('');
   const [quickCode, setQuickCode] = useState('');
-  const [quickType, setQuickType] = useState<'FullTime' | 'Trainee'>('FullTime');
+  const [quickType, setQuickType] = useState<Employee['employment_type']>('FullTime');
 
   useEffect(() => {
     let mounted = true;
@@ -110,11 +110,9 @@ export default function EmployeesTable() {
             {
               key: 'basic',
               title: 'الموظفات الأساسيات',
-              hint: '9 ساعات · صباح MA1 / مساء EA1 (الدوام الجزئي: PT4 / PT5)',
+              hint: '9 ساعات · صباح MA1 / مساء EA1 · الدوام الجزئي 4 ساعات: PT4 / PT5',
               color: 'border-teal-300 bg-teal-50 text-teal-900',
               list: sorted.filter((e) => e.employment_type !== 'Trainee'),
-              moveLabel: 'نقل لتمهير ←',
-              moveTo: 'Trainee' as const,
             },
             {
               key: 'tamheer',
@@ -122,8 +120,6 @@ export default function EmployeesTable() {
               hint: '8 ساعات · صباح M2 / مساء E2',
               color: 'border-amber-300 bg-amber-50 text-amber-900',
               list: sorted.filter((e) => e.employment_type === 'Trainee'),
-              moveLabel: 'نقل للأساسيات ←',
-              moveTo: 'FullTime' as const,
             },
           ]).map((group) => (
             <div key={group.key} className="card overflow-hidden">
@@ -158,15 +154,19 @@ export default function EmployeesTable() {
                         }}
                         onBlur={(ev)=>patchEmployee(e.id, { name: ev.target.value })}
                       />
-                      {e.employment_type === 'PartTime' && (
-                        <span className="text-xs px-2 py-1 rounded bg-slate-100 text-slate-600">دوام جزئي</span>
-                      )}
-                      <button
-                        onClick={() => setType(e.id, group.moveTo)}
-                        className="text-xs px-3 py-2 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50"
+                      <select
+                        className={clsx(
+                          'text-xs px-2 py-2 rounded-md border bg-white',
+                          e.employment_type === 'PartTime' ? 'border-sky-300 text-sky-800' : 'border-slate-200 text-slate-600'
+                        )}
+                        value={e.employment_type || 'FullTime'}
+                        onChange={(ev) => setType(e.id, ev.target.value as Employee['employment_type'])}
+                        title="نوع الدوام"
                       >
-                        {group.moveLabel}
-                      </button>
+                        <option value="FullTime">أساسية · 9 ساعات</option>
+                        <option value="PartTime">دوام جزئي · 4 ساعات</option>
+                        <option value="Trainee">تمهير · 8 ساعات</option>
+                      </select>
                     </li>
                   ))}
                 </ul>
@@ -197,9 +197,10 @@ export default function EmployeesTable() {
         <select
           className="border border-[var(--border)] rounded-md p-2 bg-white"
           value={quickType}
-          onChange={(e)=>setQuickType(e.target.value as 'FullTime' | 'Trainee')}
+          onChange={(e)=>setQuickType(e.target.value as Employee['employment_type'])}
         >
           <option value="FullTime">أساسية (9 ساعات)</option>
+          <option value="PartTime">دوام جزئي (4 ساعات)</option>
           <option value="Trainee">تمهير (8 ساعات)</option>
         </select>
       </form>
