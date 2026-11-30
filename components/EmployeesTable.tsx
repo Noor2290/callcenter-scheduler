@@ -30,6 +30,7 @@ export default function EmployeesTable() {
   // شريط إضافة سريع بالاسم فقط
   const [quickName, setQuickName] = useState('');
   const [quickCode, setQuickCode] = useState('');
+  const [quickType, setQuickType] = useState<'FullTime' | 'Trainee'>('FullTime');
 
   useEffect(() => {
     let mounted = true;
@@ -57,7 +58,7 @@ export default function EmployeesTable() {
     startTransition(async () => {
       const res = await fetch('/api/employees/bulk', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items: [{ code: code || null, name, employment_type: 'FullTime', allowed_shifts: ['Morning','Evening'] }] }),
+        body: JSON.stringify({ items: [{ code: code || null, name, employment_type: quickType, allowed_shifts: ['Morning','Evening'] }] }),
       });
       const data = await res.json();
       if (!res.ok) { setError(data.error || 'فشل الإضافة'); return; }
@@ -75,6 +76,13 @@ export default function EmployeesTable() {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(partial),
     });
+  }
+
+  // نقل الموظفة بين الأساسيات (9 ساعات) وتمهير (8 ساعات)
+  function setType(id: string | undefined, employment_type: Employee['employment_type']) {
+    if (!id) return;
+    setItems((arr) => arr.map((it) => (it.id === id ? { ...it, employment_type } : it)));
+    patchEmployee(id, { employment_type });
   }
 
   async function remove(id?: string) {
@@ -97,34 +105,74 @@ export default function EmployeesTable() {
       ) : sorted.length === 0 ? (
         <EmptyState />
       ) : (
-        <div className="card overflow-hidden">
-          <ul className="divide-y">
-            {sorted.map((e) => (
-              <li key={e.id} className="flex items-center gap-2 py-1">
-                <button onClick={() => remove(e.id)} className="m-2 btn btn-danger text-sm">حذف</button>
-                <input
-                  className="w-28 border border-[var(--border)] rounded-md p-2 text-center bg-white focus:outline-none focus:ring-2 focus:ring-[var(--brand-600)]/20"
-                  placeholder="ID"
-                  value={e.code ?? ''}
-                  onChange={(ev)=>{
-                    const v = ev.target.value;
-                    setItems((arr)=>arr.map((it)=> it.id===e.id ? { ...it, code: v } : it));
-                  }}
-                  onBlur={(ev)=>patchEmployee(e.id, { code: ev.target.value || null as any })}
-                />
-                <input
-                  className="flex-1 border border-[var(--border)] rounded-md p-2 text-right bg-white focus:outline-none focus:ring-2 focus:ring-[var(--brand-600)]/20"
-                  placeholder="الاسم"
-                  value={e.name}
-                  onChange={(ev)=>{
-                    const v = ev.target.value;
-                    setItems((arr)=>arr.map((it)=> it.id===e.id ? { ...it, name: v } : it));
-                  }}
-                  onBlur={(ev)=>patchEmployee(e.id, { name: ev.target.value })}
-                />
-              </li>
-            ))}
-          </ul>
+        <div className="space-y-5">
+          {([
+            {
+              key: 'basic',
+              title: 'الموظفات الأساسيات',
+              hint: '9 ساعات · صباح MA1 / مساء EA1 (الدوام الجزئي: PT4 / PT5)',
+              color: 'border-teal-300 bg-teal-50 text-teal-900',
+              list: sorted.filter((e) => e.employment_type !== 'Trainee'),
+              moveLabel: 'نقل لتمهير ←',
+              moveTo: 'Trainee' as const,
+            },
+            {
+              key: 'tamheer',
+              title: 'موظفات تمهير',
+              hint: '8 ساعات · صباح M2 / مساء E2',
+              color: 'border-amber-300 bg-amber-50 text-amber-900',
+              list: sorted.filter((e) => e.employment_type === 'Trainee'),
+              moveLabel: 'نقل للأساسيات ←',
+              moveTo: 'FullTime' as const,
+            },
+          ]).map((group) => (
+            <div key={group.key} className="card overflow-hidden">
+              <div className={clsx('flex flex-wrap items-baseline justify-between gap-2 px-4 py-2.5 border-b', group.color)}>
+                <span className="font-bold">{group.title} <span className="font-normal">({group.list.length})</span></span>
+                <span className="text-xs">{group.hint}</span>
+              </div>
+              {group.list.length === 0 ? (
+                <div className="text-sm text-gray-400 p-4 text-center">لا يوجد</div>
+              ) : (
+                <ul className="divide-y">
+                  {group.list.map((e) => (
+                    <li key={e.id} className="flex flex-wrap items-center gap-2 py-1 px-1">
+                      <button onClick={() => remove(e.id)} className="m-2 btn btn-danger text-sm">حذف</button>
+                      <input
+                        className="w-28 border border-[var(--border)] rounded-md p-2 text-center bg-white focus:outline-none focus:ring-2 focus:ring-[var(--brand-600)]/20"
+                        placeholder="ID"
+                        value={e.code ?? ''}
+                        onChange={(ev)=>{
+                          const v = ev.target.value;
+                          setItems((arr)=>arr.map((it)=> it.id===e.id ? { ...it, code: v } : it));
+                        }}
+                        onBlur={(ev)=>patchEmployee(e.id, { code: ev.target.value || null as any })}
+                      />
+                      <input
+                        className="flex-1 min-w-[160px] border border-[var(--border)] rounded-md p-2 text-right bg-white focus:outline-none focus:ring-2 focus:ring-[var(--brand-600)]/20"
+                        placeholder="الاسم"
+                        value={e.name}
+                        onChange={(ev)=>{
+                          const v = ev.target.value;
+                          setItems((arr)=>arr.map((it)=> it.id===e.id ? { ...it, name: v } : it));
+                        }}
+                        onBlur={(ev)=>patchEmployee(e.id, { name: ev.target.value })}
+                      />
+                      {e.employment_type === 'PartTime' && (
+                        <span className="text-xs px-2 py-1 rounded bg-slate-100 text-slate-600">دوام جزئي</span>
+                      )}
+                      <button
+                        onClick={() => setType(e.id, group.moveTo)}
+                        className="text-xs px-3 py-2 rounded-md border border-slate-200 text-slate-600 hover:bg-slate-50"
+                      >
+                        {group.moveLabel}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ))}
         </div>
       )}
 
@@ -146,6 +194,14 @@ export default function EmployeesTable() {
           value={quickName}
           onChange={(e)=>setQuickName(e.target.value)}
         />
+        <select
+          className="border border-[var(--border)] rounded-md p-2 bg-white"
+          value={quickType}
+          onChange={(e)=>setQuickType(e.target.value as 'FullTime' | 'Trainee')}
+        >
+          <option value="FullTime">أساسية (9 ساعات)</option>
+          <option value="Trainee">تمهير (8 ساعات)</option>
+        </select>
       </form>
 
       <div className="flex justify-end">
