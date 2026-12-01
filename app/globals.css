@@ -428,6 +428,7 @@ select:focus {
    ═══════════════════════════════════════════════════════════════════ */
 :root {
   --friday-cell: #d1d5db;
+  --friday-head: #475569;
   --short-cell: #fee2e2;
   --tfoot-bg: #f1f5f9;
   --grid-line: #e2e8f0;
@@ -466,8 +467,9 @@ html.dark {
   --week-label-bg: #172033;
   --week-label-text: #cbd5e1;
 
-  --friday-cell: #2b3547;
-  --short-cell: #4c1d1d;
+  --friday-cell: #151d2c;
+  --friday-head: #0d1422;
+  --short-cell: color-mix(in srgb, #ef4444 20%, #172033);
   --tfoot-bg: #172033;
   --grid-line: #334155;
 }
@@ -565,3 +567,37 @@ html.dark .border-purple-200, html.dark .border-purple-300 { border-color: color
 
 html.dark .btn-danger { background: #3b1518; color: #fca5a5; border-color: #7f1d1d; }
 html.dark .btn-danger:hover { background: #4c1d1d; }
+
+/* v2: ألوان الشفتات في الليل — هادية (بدون إطارات فاقعة) */
+html.dark .shift-cell { border-radius: 4px; }
+html.dark .shift-morning {
+  background: rgb(234 179 8 / 0.10) !important;
+  border: 1px solid rgb(234 179 8 / 0.18) !important;
+  color: #e9d48b !important;
+}
+html.dark .shift-morning:hover { background: rgb(234 179 8 / 0.18) !important; }
+html.dark .shift-evening {
+  background: rgb(96 165 250 / 0.10) !important;
+  border: 1px solid rgb(96 165 250 / 0.18) !important;
+  color: #a9c8f5 !important;
+}
+html.dark .shift-evening:hover { background: rgb(96 165 250 / 0.18) !important; }
+html.dark .shift-vacation {
+  background: rgb(74 222 128 / 0.08) !important;
+  border: 1px solid rgb(74 222 128 / 0.16) !important;
+  color: #8fd8a8 !important;
+}
+html.dark .shift-vacation:hover { background: rgb(74 222 128 / 0.15) !important; }
+html.dark .shift-between {
+  background: rgb(251 146 60 / 0.10) !important;
+  border: 1px solid rgb(251 146 60 / 0.18) !important;
+  color: #f2b98a !important;
+}
+html.dark .shift-between:hover { background: rgb(251 146 60 / 0.18) !important; }
+html.dark .shift-off {
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  color: #5b6b82 !important;
+}
+html.dark .schedule-table td { border-color: rgb(51 65 85 / 0.6); }
+html.dark .schedule-table th { background: #172033; border-bottom-color: #2a3649; }

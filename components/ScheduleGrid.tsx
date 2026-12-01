@@ -1161,7 +1161,7 @@ export default function ScheduleGrid() {
                 {headerDays.map((d) => {
                   const dow = new Date(data.month.year, data.month.month - 1, Number(d)).getDay();
                   return (
-                    <th key={d} className="p-1.5 text-center font-medium" style={{ minWidth: 40, backgroundColor: dow === 5 ? '#475569' : undefined }}>
+                    <th key={d} className="p-1.5 text-center font-medium" style={{ minWidth: 40, backgroundColor: dow === 5 ? 'var(--friday-head)' : undefined }}>
                       <div className="text-[10px] font-normal opacity-70 leading-tight">{DAY_NAMES_AR[dow]}</div>
                       <div className="leading-tight">{d}</div>
                     </th>
