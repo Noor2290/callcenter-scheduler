@@ -1204,7 +1204,7 @@ export default function ScheduleGrid() {
                       <td
                         key={idx}
                         className={`p-0 text-center border-l border-slate-100 relative ${colorClass} ${isLocked ? 'outline outline-2 -outline-offset-2 outline-violet-500' : ''}`}
-                        style={isFriday && (upper === 'O' || upper === '') ? { backgroundColor: '#d1d5db' } : undefined}
+                        style={isFriday && (upper === 'O' || upper === '') ? { backgroundColor: 'var(--friday-cell)' } : undefined}
                         onClick={lockMode ? () => toggleLock(String(emp.id), iso) : undefined}
                       >
                         {isLocked && <span className="absolute top-0 right-0 text-[8px] leading-none pointer-events-none">🔒</span>}
@@ -1233,7 +1233,7 @@ export default function ScheduleGrid() {
                       const n = kind === 'M' ? c.m : kind === 'E' ? c.e : kind === 'L' ? c.l : c.b;
                       const short = !isFri && req > 0 && n < req;
                       return (
-                        <td key={dStr} style={short ? { backgroundColor: '#fee2e2' } : undefined} className={`p-2 text-center text-xs font-bold ${isFri ? 'text-slate-300' : short ? 'text-red-700' : kind === 'B' ? 'text-orange-700' : 'text-green-700'}`}>
+                        <td key={dStr} style={short ? { backgroundColor: 'var(--short-cell)' } : undefined} className={`p-2 text-center text-xs font-bold ${isFri ? 'text-slate-300' : short ? 'text-red-700' : kind === 'B' ? 'text-orange-700' : 'text-green-700'}`}>
                           {isFri ? '-' : n}
                         </td>
                       );

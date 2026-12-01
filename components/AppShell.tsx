@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
 import { PropsWithChildren } from "react";
 import clsx from "clsx";
 
@@ -51,6 +52,9 @@ export default function AppShell({ children }: PropsWithChildren) {
             ))}
           </nav>
           
+          {/* 🌙 v2: الوضع الليلي */}
+          <ThemeToggle />
+
           {/* Version Badge */}
           <div className="hidden sm:flex items-center gap-2">
             <span className="px-3 py-1 rounded-full bg-slate-100 text-xs font-medium text-slate-600">
@@ -84,5 +88,29 @@ export default function AppShell({ children }: PropsWithChildren) {
         </div>
       </footer>
     </div>
+  );
+}
+
+// 🌙 v2: زر الوضع الليلي/النهاري — الاختيار ينحفظ في المتصفح
+function ThemeToggle() {
+  const [dark, setDark] = useState(false);
+  useEffect(() => {
+    setDark(document.documentElement.classList.contains("dark"));
+  }, []);
+  function toggle() {
+    const next = !dark;
+    setDark(next);
+    document.documentElement.classList.toggle("dark", next);
+    try { localStorage.setItem("theme", next ? "dark" : "light"); } catch {}
+  }
+  return (
+    <button
+      onClick={toggle}
+      className="shrink-0 w-10 h-10 rounded-lg flex items-center justify-center text-lg border border-slate-200 hover:bg-slate-100 transition-colors"
+      title={dark ? "الوضع النهاري" : "الوضع الليلي"}
+      aria-label={dark ? "الوضع النهاري" : "الوضع الليلي"}
+    >
+      {dark ? "☀️" : "🌙"}
+    </button>
   );
 }
