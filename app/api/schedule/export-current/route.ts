@@ -59,13 +59,16 @@ export async function POST(req: NextRequest) {
 
     // 🎨 أنماط الألوان
     const colors: Record<string, string> = {
-      MA1: 'FFFEF3C7', MA2: 'FFFEF3C7', MA4: 'FFFEF3C7', M2: 'FFFEF3C7',
-      EA1: 'FFDBEAFE', E2: 'FFDBEAFE', E5: 'FFDBEAFE',
-      PT4: 'FFFFE699',
+      // صباح
+      MA1: 'FFFEF3C7', MA2: 'FFFEF3C7', M2: 'FFFEF3C7',
+      PT4: 'FFFFE699', PT3: 'FFFFE699',
+      // مساء
+      EA1: 'FFDBEAFE', E1: 'FFDBEAFE', E2: 'FFDBEAFE', E4: 'FFDBEAFE', MA4: 'FFDBEAFE', E5: 'FFDBEAFE',
       PT5: 'FF9FC5E8',
+      // بين (وسط اليوم)
+      B: 'FFCCFBF1', B1: 'FFCCFBF1', BT1: 'FFCCFBF1', BT2: 'FFCCFBF1', MA3: 'FFCCFBF1',
       V: 'FFFEE2E2',
       O: 'FFE5E7EB',
-      B: 'FFCCFBF1',
     };
 
     const borderAll = {
@@ -220,7 +223,7 @@ export async function POST(req: NextRequest) {
         cell.border = borderAll;
         cell.alignment = { horizontal: 'center', vertical: 'middle' };
         cell.font = { size: 7 } as any;
-        const color = colors[symbol];
+        const color = colors[String(symbol).toUpperCase()];
         if (color) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: color } };
         if (daysRow1.getCell(col).value === 'FRI')
           cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFBFBFBF' } };
@@ -229,22 +232,29 @@ export async function POST(req: NextRequest) {
 
     // 🟢 Legend
     ws.addRow([]);
+    // جدول الرموز المعتمد (نفس ملف مركز الاتصالات الرسمي)
     const leftBlock: Array<[string, string, string?]> = [
       ['MA1', '07:00AM - 04:00PM', 'FFFEF3C7'],
       ['MA2', '08:00AM - 05:00PM', 'FFFEF3C7'],
-      ['MA4', '11:00AM - 08:00PM', 'FFFEF3C7'],
       ['EA1', '02:00PM - 11:00PM', 'FFDBEAFE'],
+      ['MA3', '12:00PM - 09:00PM', 'FFCCFBF1'],
       ['V',   'Vacation',          'FFFEE2E2'],
       ['O',   'OFF',               'FFE5E7EB'],
     ];
     const midBlock: Array<[string, string, string?]> = [
-      ['PT4', '08:00AM - 01:00PM', 'FFFFE699'],
-      ['PT5', '05:00PM - 10:00PM', 'FF9FC5E8'],
+      ['PT4', '08:00AM - 12:00PM', 'FFFFE699'],
+      ['PT3', '07:00AM - 11:00AM', 'FFFFE699'],
+      ['PT5', '05:00PM - 09:00PM', 'FF9FC5E8'],
+      ['B',   '11:00AM - 08:00PM', 'FFCCFBF1'],
+      ['B1',  '12:00PM - 09:00PM', 'FFCCFBF1'],
     ];
     const rightBlock: Array<[string, string, string?]> = [
-      ['M2', '08:00AM - 04:00PM', 'FFFEF3C7'],
-      ['E5', '12:00PM - 08:00PM', 'FFDBEAFE'],
-      ['E2', '02:00PM - 10:00PM', 'FFDBEAFE'],
+      ['M2',  '07:00AM - 03:00PM', 'FFFEF3C7'],
+      ['E1',  '01:00PM - 09:00PM', 'FFDBEAFE'],
+      ['E2',  '02:00PM - 10:00PM', 'FFDBEAFE'],
+      ['E4',  '03:00PM - 11:00PM', 'FFDBEAFE'],
+      ['BT1', '11:00AM - 07:00PM', 'FFCCFBF1'],
+      ['BT2', '12:00PM - 08:00PM', 'FFCCFBF1'],
     ];
 
     const timeSpan = 6;
@@ -255,33 +265,30 @@ export async function POST(req: NextRequest) {
     const centerCol = Math.max(3, Math.floor((totalCols - totalBlocksWidth + 1) / 2));
     const step = blockWidth + gap;
     
-    const drawTable = (startCol: number, rows: Array<[string,string,string?]>, title?: string, fillTimeCell: boolean = false) => {
-      if (title) {
-        const tr = ws.addRow([]).number;
-        ws.mergeCells(tr, startCol, tr, startCol + timeSpan);
-        const t = ws.getCell(tr, startCol);
-        t.value = title;
-        t.alignment = { horizontal: 'left' } as any;
-        t.font = { bold: true } as any;
-      }
-      for (const [code, text, color] of rows) {
-        const r = ws.addRow([]).number;
+    // v2: الجداول الثلاثة جنب بعض من نفس الصف (قبل كانت تنرسم درج تحت بعض)
+    const legendTop = ws.rowCount + 1;
+    const drawTable = (startCol: number, rows: Array<[string,string,string?]>, fillTimeCell: boolean = false) => {
+      rows.forEach(([code, text, color], idx) => {
+        const r = legendTop + idx;
         const c1 = ws.getCell(r, startCol);
         c1.value = code;
+        c1.font = { bold: true } as any;
+        c1.alignment = { horizontal: 'center' } as any;
         if (color) c1.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: color } } as any;
         c1.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } } as any;
         ws.mergeCells(r, startCol + 1, r, startCol + timeSpan);
         const c2 = ws.getCell(r, startCol + 1);
         c2.value = text;
+        c2.font = { bold: true } as any;
         if (fillTimeCell && color) c2.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: color } } as any;
         c2.border = { top: { style: 'thin' }, left: { style: 'thin' }, bottom: { style: 'thin' }, right: { style: 'thin' } } as any;
         c2.alignment = { horizontal: 'center' } as any;
-      }
+      });
     };
 
-    drawTable(centerCol, leftBlock, '', false);
-    drawTable(centerCol + step, midBlock, '', true);
-    drawTable(centerCol + step * 2, rightBlock, '', true);
+    drawTable(centerCol, leftBlock, false);
+    drawTable(centerCol + step, midBlock, true);
+    drawTable(centerCol + step * 2, rightBlock, true);
 
     const hoursRow = ws.addRow([]).number;
     const hoursCol = centerCol + step + Math.floor(blockWidth / 2);

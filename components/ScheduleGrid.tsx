@@ -55,7 +55,7 @@ function classifySymbol(symbol: string): 'M' | 'E' | 'B' | null {
   if (!u) return null;
   if (MID_SHIFTS.includes(u)) return 'B';
   if (u === 'MA4') return 'E';
-  if (u.startsWith('M') || u === 'PT4') return 'M';
+  if (u.startsWith('M') || u === 'PT4' || u === 'PT3') return 'M';
   if (u.startsWith('E') || u === 'PT5') return 'E';
   return null;
 }
@@ -278,10 +278,8 @@ export default function ScheduleGrid() {
         
         // دالة مساعدة لاستخراج الشفت من الرمز
         const getShiftFromSymbol = (symbol: string): 'Morning' | 'Evening' | null => {
-          const s = (symbol || '').toUpperCase();
-          if (s.startsWith('M') || s === 'PT4') return 'Morning';
-          if (s.startsWith('E') || s === 'PT5' || s === 'MA4') return 'Evening';
-          return null;
+          const c = classifySymbol(symbol); // التصنيف الموحد (MA3 والبين ما يحددون)
+          return c === 'M' ? 'Morning' : c === 'E' ? 'Evening' : null;
         };
         
         // استخراج شفتات أول أسبوع (إذا كان هناك أسبوع مشترك في البداية)
@@ -780,17 +778,9 @@ export default function ScheduleGrid() {
                   const d = lastWeekDates[i];
                   const assignment = data.assignments.find(a => String(a.employee_id) === empId && a.date === d);
                   if (!assignment) continue;
-                  const symbol = (assignment.symbol || '').toUpperCase();
-                  // Morning shifts: MA1, MA2, M2, PT4
-                  if (symbol.startsWith('M') || symbol === 'PT4') {
-                    lastWeekShifts[empId] = 'Morning';
-                    break;
-                  }
-                  // Evening shifts: EA1, E5, E2, MA4, PT5
-                  if (symbol.startsWith('E') || symbol === 'PT5' || symbol === 'MA4') {
-                    lastWeekShifts[empId] = 'Evening';
-                    break;
-                  }
+                  const cls = classifySymbol(assignment.symbol || '');
+                  if (cls === 'M') { lastWeekShifts[empId] = 'Morning'; break; }
+                  if (cls === 'E') { lastWeekShifts[empId] = 'Evening'; break; }
                 }
               }
             }
@@ -1102,12 +1092,11 @@ export default function ScheduleGrid() {
                       colorClass += 'shift-off';
                     } else if (upper === 'V') {
                       colorClass += 'shift-vacation';
-                    } else if (MID_SHIFTS.includes(upper)) {
-                      colorClass += 'shift-between';
-                    } else if (upper.startsWith('M') || upper === 'PT4') {
-                      colorClass += 'shift-morning';
-                    } else if (upper.startsWith('E') || upper === 'PT5') {
-                      colorClass += 'shift-evening';
+                    } else {
+                      const cls = classifySymbol(upper);
+                      if (cls === 'B') colorClass += 'shift-between';
+                      else if (cls === 'M') colorClass += 'shift-morning';
+                      else if (cls === 'E') colorClass += 'shift-evening';
                     }
 
                     const isLocked = locks.has(cellKey(String(emp.id), iso));

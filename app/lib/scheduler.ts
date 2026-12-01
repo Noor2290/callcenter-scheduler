@@ -117,7 +117,7 @@ export function classifySymbol(symbol: string | null | undefined): ShiftType | n
   if (!u) return null;
   if (MID_SHIFTS.includes(u)) return null;
   if (u === "MA4") return "Evening";
-  if (u.startsWith("M") || u === "PT4") return "Morning";
+  if (u.startsWith("M") || u === "PT4" || u === "PT3") return "Morning";
   if (u.startsWith("E") || u === "PT5") return "Evening";
   return null;
 }
@@ -1302,12 +1302,7 @@ export async function generateSchedule({
         r.symbol !== BETWEEN
       );
       if (!firstWorkDay) continue;
-      const actualShift =
-        firstWorkDay.symbol.startsWith('M') || firstWorkDay.symbol === 'PT4'
-          ? 'Morning'
-          : firstWorkDay.symbol.startsWith('E') || firstWorkDay.symbol === 'PT5' || firstWorkDay.symbol === 'MA4'
-          ? 'Evening'
-          : null;
+      const actualShift = classifySymbol(firstWorkDay.symbol);
       if (actualShift && actualShift !== expectedShift) {
         console.warn(`    ⚠️ CROSS-MONTH VIOLATION: ${emp.name} - متوقع: ${expectedShift}, فعلي: ${actualShift} (${firstWorkDay.date})`);
         violations++;
