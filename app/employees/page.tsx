@@ -27,7 +27,7 @@ export default function EmployeesPage() {
             href="/settings" 
             className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-teal-500 to-teal-600 text-white font-medium flex items-center gap-2 shadow-md hover:shadow-lg transition-all"
           >
-            <span>التالي</span>
+            <span>التالي: الإعدادات</span>
             <span>←</span>
           </Link>
         </div>

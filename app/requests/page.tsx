@@ -28,13 +28,13 @@ export default function RequestsPage() {
             className="px-5 py-2.5 rounded-xl border border-slate-300 text-slate-600 hover:bg-slate-50 font-medium flex items-center gap-2 transition-all"
           >
             <span>→</span>
-            <span>السابق</span>
+            <span>السابق: الإعدادات</span>
           </Link>
           <Link 
             href="/preview" 
             className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-white font-medium flex items-center gap-2 shadow-md hover:shadow-lg transition-all"
           >
-            <span>المعاينة والتصدير</span>
+            <span>التالي: المعاينة</span>
             <span>←</span>
           </Link>
         </div>

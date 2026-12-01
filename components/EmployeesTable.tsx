@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useMemo, useState, useTransition } from 'react';
-import Link from 'next/link';
 import clsx from 'clsx';
 
 export type Employee = {
@@ -205,9 +204,6 @@ export default function EmployeesTable() {
         </select>
       </form>
 
-      <div className="flex justify-end">
-        <Link href="/settings" className="btn btn-primary">التالي</Link>
-      </div>
     </div>
   );
 }
