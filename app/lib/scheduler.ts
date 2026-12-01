@@ -245,24 +245,15 @@ export async function generateSchedule({
   const { data: fixedShiftsData } = await sb.from("fixed_shifts").select("*");
   
   // Map للشفتات الثابتة المؤقتة (جميعها لها تواريخ)
-  const temporaryFixedShifts = new Map<string, {
-    shift_type: 'Morning' | 'Evening';
-    start_date: string;
-    end_date: string;
-  }>();
-  
+  // v2: الموظفة ممكن يكون لها أكثر من فترة تثبيت (قبل: تنحفظ آخر وحدة بس وتضيع الباقي)
+  type FixedPeriod = { shift_type: 'Morning' | 'Evening'; start_date: string; end_date: string };
+  const temporaryFixedShifts = new Map<string, FixedPeriod[]>();
   for (const fs of fixedShiftsData || []) {
-    // جميع الشفتات الآن مؤقتة بفترة زمنية محددة
-    temporaryFixedShifts.set(fs.employee_id, {
-      shift_type: fs.shift_type,
-      start_date: fs.start_date,
-      end_date: fs.end_date
-    });
+    const list = temporaryFixedShifts.get(fs.employee_id) || [];
+    list.push({ shift_type: fs.shift_type, start_date: fs.start_date, end_date: fs.end_date });
+    temporaryFixedShifts.set(fs.employee_id, list);
   }
-  console.log(`[1] الشفتات الثابتة المؤقتة:`, Array.from(temporaryFixedShifts.entries()).map(([id, data]) => {
-    const emp = allEmployees.find(e => e.id === id);
-    return `${emp?.name || id} → ${data.shift_type} (${data.start_date} إلى ${data.end_date})`;
-  }).join(', '));
+  console.log(`[1] فترات التثبيت: ${fixedShiftsData?.length ?? 0}`);
 
   // تحميل الإعدادات (المصدر الوحيد للحقيقة)
   const { data: settingsData } = await sb.from("settings").select("key, value");
@@ -295,9 +286,10 @@ export async function generateSchedule({
   // نحسب فقط التثبيتات اللي تتقاطع مع هذا الشهر (المنتهية أو المستقبلية ما تنحسب)
   const monthStartISO = format(new Date(year, month - 1, 1), "yyyy-MM-dd");
   const monthEndISO = format(new Date(year, month, 0), "yyyy-MM-dd");
-  const fixedInMonth = Array.from(temporaryFixedShifts.values()).filter(
-    s => s.start_date <= monthEndISO && s.end_date >= monthStartISO
-  );
+  // لكل موظفة: أول فترة تتقاطع مع الشهر
+  const fixedInMonth = Array.from(temporaryFixedShifts.values())
+    .map(list => list.find(s => s.start_date <= monthEndISO && s.end_date >= monthStartISO))
+    .filter((s): s is FixedPeriod => !!s);
   const fixedMorningCount = fixedInMonth.filter(s => s.shift_type === 'Morning').length;
   const fixedEveningCount = fixedInMonth.filter(s => s.shift_type === 'Evening').length;
   
@@ -332,12 +324,12 @@ export async function generateSchedule({
   
   const vacationSet = new Set<string>();
   for (const v of vacationData || []) {
-    vacationSet.add(`${v.employee_id}_${format(new Date(v.date), "yyyy-MM-dd")}`);
+    vacationSet.add(`${v.employee_id}_${String(v.date).slice(0, 10)}`);
   }
   
   const offRequestSet = new Set<string>();
   for (const o of offRequestData || []) {
-    offRequestSet.add(`${o.employee_id}_${format(new Date(o.date), "yyyy-MM-dd")}`);
+    offRequestSet.add(`${o.employee_id}_${String(o.date).slice(0, 10)}`);
   }
 
   // 🔒 الخلايا المقفلة (employeeId_date → symbol)
@@ -590,13 +582,13 @@ export async function generateSchedule({
   const activeFixedShifts = new Map<string, 'Morning' | 'Evening'>();
   
   void weekStartDate;
-  for (const [empId, fixedData] of temporaryFixedShifts.entries()) {
+  for (const [empId, periods] of temporaryFixedShifts.entries()) {
     // فعّال إذا أي يوم من الأسبوع داخل فترة التثبيت (مو بس أول يوم)
-    const overlaps = weekDays.some(d => {
+    const active = periods.find(p => weekDays.some(d => {
       const iso = format(d, 'yyyy-MM-dd');
-      return iso >= fixedData.start_date && iso <= fixedData.end_date;
-    });
-    if (overlaps) activeFixedShifts.set(empId, fixedData.shift_type);
+      return iso >= p.start_date && iso <= p.end_date;
+    }));
+    if (active) activeFixedShifts.set(empId, active.shift_type);
   }
 
   // 🔒 الخلايا المقفلة تحدد شفت الموظفة لهذا الأسبوع (لها الأولوية على التثبيت)
@@ -746,7 +738,8 @@ export async function generateSchedule({
     const needM = Math.max(0, settings.coverageMorning - fixedM);
     const needE = Math.max(0, settings.coverageEvening - (tooqEmployee ? 1 : 0) - fixedE);
     const nRot = morningList.length + eveningList.length;
-    const morningTarget = needM + needE > 0 ? Math.round(nRot * needM / (needM + needE)) : 0;
+    // إذا التغطية مو محددة في الإعدادات، نقسم بالنص بدل ما يروح الكل مساء
+    const morningTarget = needM + needE > 0 ? Math.round(nRot * needM / (needM + needE)) : Math.floor(nRot / 2);
 
     // اللي ننقلهم: الأكثر أسابيع في الشفت اللي نطلعهم منه (عشان يبقى التناوب متوازن)
     const weeksIn = (empId: string, st: ShiftType) => {

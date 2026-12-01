@@ -115,6 +115,12 @@ export async function POST(req: Request) {
 
     if (error) {
       console.error('[API] Error inserting fixed shift:', error);
+      // قاعدة البيانات فيها UNIQUE(employee_id): موظفة وحدة = تثبيت واحد
+      if ((error as any).code === '23505') {
+        return NextResponse.json({
+          error: 'هذي الموظفة عندها تثبيت سابق (حتى لو انتهى). احذفي التثبيت القديم من القائمة تحت وبعدين أضيفي الجديد'
+        }, { status: 400 });
+      }
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 

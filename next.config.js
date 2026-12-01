@@ -1,8 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  // لا تفشل عملية البناء على Vercel بسبب أخطاء TypeScript، مع إبقاء ESLint مفعّل
+  // v2: فحص TypeScript شغّال وقت البناء — أي خطأ أنواع يوقف النشر بدل ما يوصل للموقع
+  // (قبل كان مطفي، وكان فيه خطأ مخفي في generate-multiple المحذوف)
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
   // نبقي ESLint شغال أثناء البناء (القيمة الافتراضية)
   // eslint: { ignoreDuringBuilds: false },

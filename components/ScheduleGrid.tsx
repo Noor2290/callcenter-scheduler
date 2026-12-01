@@ -203,21 +203,18 @@ export default function ScheduleGrid() {
       const savedJson = await savedRes.json();
       
       if (savedRes.ok && savedJson.assignments && savedJson.assignments.length > 0 && savedJson.employees?.length > 0) {
-        // التحقق من اكتمال الجدول المحفوظ
+        // 🐛 v2: الجدول المحفوظ يُعرض دائماً حتى لو ناقص
+        // (قبل: إذا أقل من 95% — مثلاً بعد إضافة موظفة جديدة — كان يتجاهله ويعرض جدول عشوائي جديد،
+        //  ولو حفظت المسؤولة بعدها، يضيع شغلها)
         const empCount = savedJson.employees.length;
-        const daysInSavedMonth = new Set(savedJson.assignments.map((a: {date: string}) => a.date)).size;
-        const expectedCount = empCount * daysInSavedMonth;
-        const isComplete = savedJson.assignments.length >= expectedCount * 0.95; // 95% كحد أدنى
-        
-        if (isComplete) {
-          updateGridFromData(savedJson);
-          setIsPreviewMode(false);
-          await loadMeta(settings.year!, settings.month!);
-          setMsg('✅ تم تحميل الجدول المحفوظ');
-        } else {
-          // الجدول المحفوظ ناقص - توليد جديد
-          await generateNewScheduleWithVariation();
-        }
+        const daysInSavedMonth = new Date(settings.year!, settings.month!, 0).getDate();
+        const missing = Math.max(0, empCount * daysInSavedMonth - savedJson.assignments.length);
+        updateGridFromData(savedJson);
+        setIsPreviewMode(false);
+        await loadMeta(settings.year!, settings.month!);
+        setMsg(missing > 0
+          ? `✅ تم تحميل الجدول المحفوظ — ⚠️ فيه ${missing} خانة فاضية (غالباً موظفة جديدة أو جدول قديم). عبّيها يدوياً أو اضغطي "توليد جدول جديد" (الخلايا المقفلة تبقى)`
+          : '✅ تم تحميل الجدول المحفوظ');
       } else {
         await generateNewScheduleWithVariation();
       }
@@ -655,6 +652,26 @@ export default function ScheduleGrid() {
     });
   }
 
+  // v2: هل فيه شغل ما انحفظ؟ (معاينة جديدة أو تعديلات)
+  const hasUnsavedEdits = useMemo(() => {
+    if (!data) return false;
+    for (const empId of Object.keys(grid)) {
+      const g = grid[empId] || {};
+      const o = gridOriginal[empId] || {};
+      for (const iso of Object.keys(g)) if ((g[iso] || '') !== (o[iso] || '')) return true;
+    }
+    return false;
+  }, [data, grid, gridOriginal]);
+  const hasUnsavedWork = isPreviewMode || hasUnsavedEdits;
+
+  // تنبيه المتصفح لو حاولت تطلع من الصفحة وفيه تعديلات يدوية ما انحفظت
+  useEffect(() => {
+    if (!hasUnsavedEdits) return;
+    const handler = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', handler);
+    return () => window.removeEventListener('beforeunload', handler);
+  }, [hasUnsavedEdits]);
+
   // ملخص التغطية لكل يوم (يتحدث مباشرة مع أي تعديل)
   const coverageRow = useMemo(() => {
     const out: Record<string, { m: number; e: number; b: number; l: number }> = {};
@@ -743,6 +760,12 @@ export default function ScheduleGrid() {
         <button
           onClick={async () => {
             if (!settings.year || !settings.month || !data) return;
+            // 🐛 v2: الشهر الجاي لازم ينبني على جدول محفوظ
+            // (قبل: يولّد من الجدول المعروض حتى لو ما انحفظ، وبعدها التعديلات تضيع)
+            if (hasUnsavedWork) {
+              setMsg('⚠️ احفظي جدول الشهر الحالي أول ("حفظ الجدول")، عشان الشهر الجاي ينبني على تعديلاتك وما تضيع');
+              return;
+            }
             setMsg('جاري توليد جدول الشهر التالي...');
             const nextYear = settings.month === 12 ? settings.year + 1 : settings.year;
             const nextMonth = settings.month === 12 ? 1 : settings.month + 1;

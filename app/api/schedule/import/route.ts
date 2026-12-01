@@ -103,9 +103,6 @@ export async function POST(req: NextRequest) {
     
     // لوج للتشخيص: عرض كل الموظفات في قاعدة البيانات
     console.log(`[IMPORT] عدد الموظفات في DB: ${emps?.length || 0}`);
-    console.log(`[IMPORT] الموظفات:`, (emps || []).map(e => `${(e as any).name}(id:${e.id}, code:${e.code})`).join(', '));
-    console.log(`[IMPORT] byCode:`, Array.from(byCode.entries()).join(', '));
-    console.log(`[IMPORT] byName:`, Array.from(byName.entries()).join(', '));
 
     // Determine month days
     const daysInMonth = new Date(year, month, 0).getDate();
@@ -156,11 +153,9 @@ export async function POST(req: NextRequest) {
       const codeVal = row.getCell(idCol).value;
       
       // لوج لكل صف
-      console.log(`[IMPORT] Row ${r}: name="${nameVal}", code="${codeVal}"`);
       
       // تخطي الصفوف الفارغة
       if (!nameVal && !codeVal) {
-        console.log(`[IMPORT] Row ${r}: SKIPPED (فارغ)`);
         continue;
       }
       
@@ -182,7 +177,6 @@ export async function POST(req: NextRequest) {
         for (const [name, id] of byName.entries()) {
           if (name.includes(nameStr) || nameStr.includes(name)) {
             empId = id;
-            console.log(`[IMPORT] Row ${r}: Found by partial name "${nameStr}" -> "${name}" -> ${empId}`);
             break;
           }
         }
@@ -206,19 +200,16 @@ export async function POST(req: NextRequest) {
         const foundEmp = (emps || []).find(e => String(e.id) === codeStr);
         if (foundEmp) {
           empId = String(foundEmp.id);
-          console.log(`[IMPORT] Row ${r}: Found by direct ID "${codeStr}" -> ${empId}`);
         }
       }
       
       // تسجيل الصفوف التي لم يتم التعرف عليها
       if (!empId) {
-        console.log(`[IMPORT] ⚠️ Row ${r} NOT MATCHED: name="${nameVal}" (normalized: "${nameStr}"), code="${codeStr}"`);
         // نبلّغ بس عن الصفوف اللي فيها ID (موظفة فعلاً)، مو العناوين مثل NAME أو رئيس القسم
         if (codeStr && /^\d+$/.test(codeStr)) skippedRows.push(`Row ${r}: name="${nameVal}", code="${codeStr}"`);
         continue;
       }
       
-      console.log(`[IMPORT] ✅ Row ${r} MATCHED: name="${nameVal}" -> empId=${empId}`);
       
       if (rows.some(x => x.employee_id === empId)) continue; // نفس الموظفة مرتين: نعتمد أول صف
       importedEmployees++;

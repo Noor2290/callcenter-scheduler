@@ -60,9 +60,32 @@ export async function POST(req: NextRequest) {
     }
 
     const sb = supabaseServer();
-    const { error } = await (sb as any).from('requests').insert(normalized as any);
+
+    // v2: ما نضيف يوم موجود أصلاً لنفس الموظفة ونفس النوع
+    // (قبل: إجازتين متداخلتين تسوي أيام مكررة، وتطلع في القائمة مقسومة وعددها غلط)
+    const empIds = [...new Set(normalized.map(n => n.employee_id))];
+    const dates = normalized.map(n => n.date).sort();
+    const { data: existing, error: exErr } = await sb
+      .from('requests')
+      .select('employee_id, date, type')
+      .in('employee_id', empIds)
+      .gte('date', dates[0])
+      .lte('date', dates[dates.length - 1]);
+    if (exErr) throw exErr;
+    const have = new Set((existing ?? []).map((r: any) => `${r.employee_id}|${String(r.date).slice(0, 10)}|${r.type}`));
+    const seen = new Set<string>();
+    const toInsert = normalized.filter(n => {
+      const k = `${n.employee_id}|${n.date}|${n.type}`;
+      if (have.has(k) || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    if (toInsert.length === 0) {
+      return NextResponse.json({ error: 'هذي الأيام مسجلة أصلاً لنفس الموظفة' }, { status: 400 });
+    }
+    const { error } = await (sb as any).from('requests').insert(toInsert as any);
     if (error) throw error;
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, added: toInsert.length, skipped: normalized.length - toInsert.length });
   } catch (e: any) {
     return NextResponse.json({ error: e.message ?? 'Unknown error' }, { status: 500 });
   }

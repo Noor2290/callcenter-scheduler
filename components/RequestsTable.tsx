@@ -52,18 +52,18 @@ export default function RequestsTable() {
   function onAdd(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    if (!form.employee_id || !form.type) { setError('All fields required'); return; }
-    if (form.type === 'OffRequest' && !form.date) { setError('Date is required for OffRequest'); return; }
+    if (!form.employee_id) { setError('اختاري الموظفة'); return; }
+    if (form.type === 'OffRequest' && !form.date) { setError('حددي التاريخ'); return; }
     if (form.type === 'Vacation') {
-      const hasRange = !!form.start && !!form.end;
-      const hasSingle = !!form.date;
-      if (!hasRange && !hasSingle) { setError('Provide date or start/end for Vacation'); return; }
+      if (!form.start) { setError('حددي تاريخ بداية الإجازة'); return; }
+      if (form.end && form.end < form.start) { setError('تاريخ النهاية لازم يكون بعد البداية'); return; }
     }
     startTransition(async () => {
       const payload: any = { employee_id: form.employee_id, type: form.type };
       if (form.type === 'Vacation') {
-        if (form.start && form.end) { payload.start = form.start; payload.end = form.end; }
-        else if (form.date) { payload.date = form.date; }
+        // إذا ما انكتب تاريخ نهاية = إجازة يوم واحد
+        payload.start = form.start;
+        payload.end = form.end || form.start;
       } else if (form.type === 'OffRequest') {
         payload.date = form.date;
       }
@@ -74,7 +74,7 @@ export default function RequestsTable() {
         body: JSON.stringify({ items: [payload] }),
       });
       const data = await res.json();
-      if (!res.ok) { setError(data.error || 'Failed to save'); return; }
+      if (!res.ok) { setError(data.error || 'فشل الحفظ'); return; }
       const res2 = await fetch('/api/requests');
       const json2 = await res2.json();
       if (res2.ok) setItems(json2.items || []);
@@ -121,7 +121,7 @@ export default function RequestsTable() {
         (a.date || '').localeCompare(b.date || '')
       );
       
-      let currentGroup: { start: string; end: string; ids: string[] } | null = null;
+      let currentGroup: { start: string; end: string; ids: string[]; days: number } | null = null;
       
       for (const v of sorted) {
         const date = v.date!;
@@ -129,17 +129,21 @@ export default function RequestsTable() {
         
         if (!currentGroup) {
           // بداية مجموعة جديدة
-          currentGroup = { start: date, end: date, ids: [id] };
+          currentGroup = { start: date, end: date, ids: [id], days: 1 };
         } else {
           // التحقق إذا كان اليوم متتالي
           const prevDate = new Date(currentGroup.end);
           const currDate = new Date(date);
           const diffDays = Math.round((currDate.getTime() - prevDate.getTime()) / (1000 * 60 * 60 * 24));
           
-          if (diffDays === 1) {
+          if (diffDays === 0) {
+            // يوم مكرر (بيانات قديمة) - نضمه للمجموعة عشان ينحذف معها، بدون ما ينحسب مرتين
+            currentGroup.ids.push(id);
+          } else if (diffDays === 1) {
             // يوم متتالي - إضافة للمجموعة الحالية
             currentGroup.end = date;
             currentGroup.ids.push(id);
+            currentGroup.days++;
           } else {
             // يوم غير متتالي - حفظ المجموعة الحالية وبدء جديدة
             result.push({
@@ -148,9 +152,9 @@ export default function RequestsTable() {
               startDate: currentGroup.start,
               endDate: currentGroup.end,
               ids: currentGroup.ids,
-              daysCount: currentGroup.ids.length
+              daysCount: currentGroup.days
             });
-            currentGroup = { start: date, end: date, ids: [id] };
+            currentGroup = { start: date, end: date, ids: [id], days: 1 };
           }
         }
       }
@@ -163,7 +167,7 @@ export default function RequestsTable() {
           startDate: currentGroup.start,
           endDate: currentGroup.end,
           ids: currentGroup.ids,
-          daysCount: currentGroup.ids.length
+          daysCount: currentGroup.days
         });
       }
     }
