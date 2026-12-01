@@ -20,7 +20,7 @@ export default function AppShell({ children }: PropsWithChildren) {
     <div className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
       {/* Header */}
       <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-white/90 backdrop-blur-md shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center gap-8">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center gap-3 sm:gap-8">
           {/* Logo */}
           <Link href="/" className="flex items-center gap-3 group">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-teal-500 to-teal-600 flex items-center justify-center shadow-md group-hover:shadow-lg transition-shadow">
@@ -33,13 +33,13 @@ export default function AppShell({ children }: PropsWithChildren) {
           </Link>
           
           {/* Navigation */}
-          <nav className="flex items-center gap-1 text-sm flex-1">
+          <nav className="flex items-center gap-0.5 sm:gap-1 text-sm flex-1 min-w-0">
             {nav.map((n) => (
               <Link
                 key={n.href}
                 href={n.href}
                 className={clsx(
-                  "px-4 py-2 rounded-lg transition-all flex items-center gap-2 font-medium",
+                  "px-2.5 sm:px-4 py-2 rounded-lg transition-all flex items-center gap-2 font-medium",
                   pathname === n.href
                     ? "bg-teal-500 text-white"
                     : "text-slate-600 hover:bg-slate-100 hover:text-slate-800"
@@ -52,9 +52,9 @@ export default function AppShell({ children }: PropsWithChildren) {
           </nav>
           
           {/* Version Badge */}
-          <div className="flex items-center gap-2">
+          <div className="hidden sm:flex items-center gap-2">
             <span className="px-3 py-1 rounded-full bg-slate-100 text-xs font-medium text-slate-600">
-              v1.0
+              v2.0
             </span>
           </div>
         </div>

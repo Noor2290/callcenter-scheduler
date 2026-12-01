@@ -1,13 +1,10 @@
 import SettingsForm from '@/components/SettingsForm';
 import FixedShiftsManager from '@/components/FixedShiftsManager';
-import Stepper from '@/components/Stepper';
 import Link from 'next/link';
 
 export default function SettingsPage() {
   return (
     <div className="space-y-6">
-      <Stepper />
-      
       {/* Hero Header */}
       <div className="bg-gradient-to-br from-purple-500 via-indigo-600 to-blue-600 rounded-2xl p-8 text-white shadow-xl relative overflow-hidden">
         <div className="absolute inset-0 bg-gradient-to-br from-white/10 to-transparent"></div>

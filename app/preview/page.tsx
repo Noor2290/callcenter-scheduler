@@ -1,11 +1,8 @@
 import ScheduleGrid from '@/components/ScheduleGrid';
-import Stepper from '@/components/Stepper';
 
 export default function PreviewPage() {
   return (
     <div className="space-y-6">
-      <Stepper />
-      
       {/* Header */}
       <div className="flex items-center gap-3 px-5 py-4 bg-white rounded-xl border border-slate-200 shadow-sm">
         <span className="text-2xl">📊</span>

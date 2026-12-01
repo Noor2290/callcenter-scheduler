@@ -59,6 +59,7 @@ function classifySymbol(symbol: string): 'M' | 'E' | 'B' | null {
 }
 
 type EditLog = Record<string, { from: string; to: string }>; // "empId|date" → {from, to}
+const DAY_NAMES_AR = ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
 const cellKey = (empId: string, iso: string) => `${empId}|${iso}`;
 const ymOf = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}`;
 
@@ -763,7 +764,7 @@ export default function ScheduleGrid() {
             // 🐛 v2: الشهر الجاي لازم ينبني على جدول محفوظ
             // (قبل: يولّد من الجدول المعروض حتى لو ما انحفظ، وبعدها التعديلات تضيع)
             if (hasUnsavedWork) {
-              setMsg('⚠️ احفظي جدول الشهر الحالي أول ("حفظ الجدول")، عشان الشهر الجاي ينبني على تعديلاتك وما تضيع');
+              setMsg('⚠️ احفظي جدول الشهر الحالي أول (زر "حفظ")، عشان الشهر الجاي ينبني على تعديلاتك وما تضيع');
               return;
             }
             setMsg('جاري توليد جدول الشهر التالي...');
@@ -822,16 +823,16 @@ export default function ScheduleGrid() {
               console.error('[UI] Next month generation failed:', errMsg);
             }
           }}
-          className="inline-flex items-center gap-2 h-9 px-4 text-sm font-medium rounded-lg bg-purple-500 hover:bg-purple-600 text-white transition-colors"
+          className="order-4 inline-flex items-center gap-2 h-9 px-3.5 text-sm font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50"
         >
           <span>⏭️</span>
-          <span>توليد جدول الشهر التالي</span>
+          <span>الشهر التالي</span>
         </button>
         {/* زر توليد جدول جديد */}
         <button 
           onClick={() => generateNewScheduleWithVariation()}
           title="يولّد ترتيب جديد للشهر، والخلايا المقفلة 🔒 تبقى زي ما هي" 
-          className="inline-flex items-center gap-2 h-9 px-4 text-sm font-medium rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white transition-colors disabled:opacity-50" 
+          className="order-1 inline-flex items-center gap-2 h-10 px-5 text-sm font-bold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm transition-colors disabled:opacity-50" 
           disabled={isPending || isGenerating}
         >
           {(isPending || isGenerating) ? (
@@ -850,20 +851,10 @@ export default function ScheduleGrid() {
           )}
         </button>
         
-        {/* زر حفظ الجدول */}
-        <button 
-          onClick={saveCurrentScheduleToDb} 
-          className="inline-flex items-center gap-2 h-9 px-4 text-sm font-medium rounded-lg bg-green-500 hover:bg-green-600 text-white transition-colors disabled:opacity-50" 
-          disabled={isPending || isGenerating || Object.keys(grid).length === 0}
-        >
-          <span>💾</span>
-          <span>حفظ الجدول</span>
-        </button>
-        
         {/* زر تحميل المحفوظ - يفتح Modal الاختيار */}
         <button 
           onClick={() => setShowSavedModal(true)} 
-          className="inline-flex items-center gap-2 h-9 px-4 text-sm font-medium rounded-lg bg-slate-500 hover:bg-slate-600 text-white transition-colors disabled:opacity-50" 
+          className="order-5 inline-flex items-center gap-2 h-9 px-3.5 text-sm font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50" 
           disabled={isPending}
         >
           <span>📂</span>
@@ -872,20 +863,23 @@ export default function ScheduleGrid() {
         
         {/* زر حفظ التعديلات */}
         <button 
-          onClick={saveChanges} 
-          className="inline-flex items-center gap-2 h-9 px-4 text-sm font-medium rounded-lg bg-teal-500 hover:bg-teal-600 text-white transition-colors disabled:opacity-50" 
-          disabled={isPending}
+          onClick={saveChanges}
+          title="يحفظ الجدول المعروض (المعاينة الجديدة تنحفظ كاملة، والجدول المحفوظ تنحفظ تعديلاته)"
+          className={`order-2 relative inline-flex items-center gap-2 h-10 px-5 text-sm font-bold rounded-lg text-white shadow-sm transition-colors disabled:opacity-50 ${hasUnsavedWork ? 'bg-green-600 hover:bg-green-700' : 'bg-green-600/60 hover:bg-green-600'}`}
+          disabled={isPending || Object.keys(grid).length === 0}
         >
-          <span>✏️</span>
-          <span>حفظ التعديلات</span>
+          <span>💾</span>
+          <span>حفظ</span>
+          {hasUnsavedWork && <span className="absolute -top-1 -left-1 w-3 h-3 rounded-full bg-amber-400 ring-2 ring-white" title="فيه تغييرات ما انحفظت" />}
         </button>
 
-        <div className="h-6 w-px bg-slate-200"></div>
+        <div className="order-3 hidden sm:block h-6 w-px bg-slate-200 mx-1"></div>
+        <div className="order-6 hidden sm:block h-6 w-px bg-slate-200 mx-1"></div>
 
         {/* 🔒 v2: وضع القفل */}
         <button
           onClick={() => setLockMode((v) => !v)}
-          className={`inline-flex items-center gap-2 h-9 px-4 text-sm font-medium rounded-lg transition-colors ${lockMode ? 'bg-violet-600 text-white' : 'bg-violet-100 text-violet-800 hover:bg-violet-200'}`}
+          className={`order-7 inline-flex items-center gap-2 h-9 px-3.5 text-sm font-medium rounded-lg border transition-colors ${lockMode ? 'bg-violet-600 border-violet-600 text-white' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
           title="اضغطي على أي خلية لقفلها أو فكها. الخلايا المعدّلة تنقفل تلقائياً"
         >
           <span>🔒</span>
@@ -894,7 +888,7 @@ export default function ScheduleGrid() {
         {locks.size > 0 && (
           <button
             onClick={clearAllLocks}
-            className="inline-flex items-center gap-2 h-9 px-4 text-sm font-medium rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors"
+            className="order-8 inline-flex items-center gap-2 h-9 px-3.5 text-sm font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50"
           >
             <span>🔓</span>
             <span>فك كل الأقفال</span>
@@ -902,25 +896,25 @@ export default function ScheduleGrid() {
         )}
         <button
           onClick={() => { setShowReport((v) => !v); if (!allReport) loadAllReport(); }}
-          className="inline-flex items-center gap-2 h-9 px-4 text-sm font-medium rounded-lg bg-amber-100 text-amber-900 hover:bg-amber-200 transition-colors"
+          className="order-9 inline-flex items-center gap-2 h-9 px-3.5 text-sm font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50"
         >
           <span>📝</span>
           <span>تقرير التعديلات</span>
         </button>
         
-        <div className="h-6 w-px bg-slate-200"></div>
+        <div className="order-10 hidden sm:block h-6 w-px bg-slate-200 mx-1"></div>
         
         {/* زر تصدير Excel */}
         <button 
           onClick={exportExcel} 
-          className="inline-flex items-center gap-2 h-9 px-4 text-sm font-medium rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white transition-colors"
+          className="order-11 inline-flex items-center gap-2 h-9 px-3.5 text-sm font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50"
         >
           <span>📥</span>
           <span>تصدير Excel</span>
         </button>
         
         {/* زر استيراد Excel */}
-        <label className="inline-flex items-center gap-2 h-9 px-4 text-sm font-medium rounded-lg bg-sky-500 hover:bg-sky-600 text-white transition-colors cursor-pointer">
+        <label className="order-12 cursor-pointer inline-flex items-center gap-2 h-9 px-3.5 text-sm font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50">
           <span>📤</span>
           <span>{isImporting ? 'جاري الاستيراد...' : 'استيراد Excel'}</span>
           <input
@@ -1070,11 +1064,17 @@ export default function ScheduleGrid() {
           <table className="min-w-full text-xs schedule-table">
             <thead>
               <tr>
-                <th className="p-3 text-left font-semibold sticky right-0 top-0 bg-slate-800 z-30">NAME</th>
-                <th className="p-3 text-center font-semibold bg-slate-800 sticky top-0 z-20">ID</th>
-                {headerDays.map((d) => (
-                  <th key={d} className="p-2 text-center font-medium" style={{ minWidth: 40 }}>{d}</th>
-                ))}
+                <th className="p-3 text-right font-semibold sticky right-0 top-0 bg-slate-800 z-30">الموظفة</th>
+                <th className="p-3 text-center font-semibold bg-slate-800 sticky top-0 z-20">الرقم</th>
+                {headerDays.map((d) => {
+                  const dow = new Date(data.month.year, data.month.month - 1, Number(d)).getDay();
+                  return (
+                    <th key={d} className="p-1.5 text-center font-medium" style={{ minWidth: 40, backgroundColor: dow === 5 ? '#475569' : undefined }}>
+                      <div className="text-[10px] font-normal opacity-70 leading-tight">{DAY_NAMES_AR[dow]}</div>
+                      <div className="leading-tight">{d}</div>
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
@@ -1107,10 +1107,12 @@ export default function ScheduleGrid() {
                     }
 
                     const isLocked = locks.has(cellKey(String(emp.id), iso));
+                    const isFriday = dayOfWeek === 5;
                     return (
                       <td
                         key={idx}
                         className={`p-0 text-center border-l border-slate-100 relative ${colorClass} ${isLocked ? 'outline outline-2 -outline-offset-2 outline-violet-500' : ''}`}
+                        style={isFriday && (upper === 'O' || upper === '') ? { backgroundColor: '#d1d5db' } : undefined}
                         onClick={lockMode ? () => toggleLock(String(emp.id), iso) : undefined}
                       >
                         {isLocked && <span className="absolute top-0 right-0 text-[8px] leading-none pointer-events-none">🔒</span>}

@@ -1,12 +1,9 @@
 import RequestsTable from '@/components/RequestsTable';
-import Stepper from '@/components/Stepper';
 import Link from 'next/link';
 
 export default function RequestsPage() {
   return (
     <div className="space-y-6">
-      <Stepper />
-      
       {/* Header */}
       <div className="bg-gradient-to-r from-amber-500 to-orange-600 rounded-2xl p-6 text-white shadow-lg">
         <div className="flex items-center gap-4">

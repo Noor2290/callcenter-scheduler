@@ -83,7 +83,7 @@ export default function FixedShiftsManager() {
       
       if (!empRes.ok) {
         console.error('[FixedShifts] Failed to load employees:', empData);
-        setError(`Failed to load employees: ${empData.error || 'Unknown error'}`);
+        setError(`فشل تحميل الموظفات: ${empData.error || 'خطأ غير معروف'}`);
         return;
       }
       
@@ -106,7 +106,7 @@ export default function FixedShiftsManager() {
           const employee = empData.items?.find((emp: any) => emp.id === fs.employee_id);
           return {
             ...fs,
-            employee: employee || { id: fs.employee_id, name: 'Unknown', code: null }
+            employee: employee || { id: fs.employee_id, name: 'موظفة محذوفة', code: null }
           };
         });
         
@@ -117,7 +117,7 @@ export default function FixedShiftsManager() {
       setError(''); // Clear any previous errors
     } catch (err) {
       console.error('[FixedShifts] Error loading data:', err);
-      setError(`Error loading data: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      setError(`فشل تحميل البيانات: ${err instanceof Error ? err.message : 'خطأ غير معروف'}`);
     } finally {
       setLoading(false);
     }
@@ -129,7 +129,7 @@ export default function FixedShiftsManager() {
     console.log('[FixedShifts] Selected shift:', selectedShift);
     
     if (!selectedEmployee) {
-      setError('Please select an employee');
+      setError('اختاري الموظفة');
       return;
     }
 
@@ -170,7 +170,7 @@ export default function FixedShiftsManager() {
         const employee = employees.find(emp => emp.id === selectedEmployee);
         const newFixedShift = {
           ...data.fixedShift,
-          employee: employee || { id: selectedEmployee, name: 'Unknown', code: null }
+          employee: employee || { id: selectedEmployee, name: 'موظفة محذوفة', code: null }
         };
         
         setFixedShifts([...fixedShifts, newFixedShift]);
@@ -186,11 +186,11 @@ export default function FixedShiftsManager() {
         }, 500);
       } else {
         console.error('[FixedShifts] Error from API:', data.error);
-        setError(data.error || 'Failed to add fixed shift');
+        setError(data.error || 'فشل إضافة التثبيت');
       }
     } catch (err) {
       console.error('[FixedShifts] Exception:', err);
-      setError('Error adding fixed shift');
+      setError('فشل إضافة التثبيت');
     }
   };
 
@@ -202,13 +202,13 @@ export default function FixedShiftsManager() {
 
       if (res.ok) {
         setFixedShifts(fixedShifts.filter(fs => fs.id !== id));
-        setSuccess('Fixed shift removed successfully');
+        setSuccess('تم حذف التثبيت');
         setError('');
       } else {
-        setError('Failed to remove fixed shift');
+        setError('فشل حذف التثبيت');
       }
     } catch (err) {
-      setError('Error removing fixed shift');
+      setError('فشل حذف التثبيت');
     }
   };
 
