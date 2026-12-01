@@ -14,8 +14,6 @@ export const dynamic = 'force-dynamic';
  * - month: number (required)
  * - preview: boolean (optional, default: true) - إذا true لا يحفظ في DB
  * - seed: number (optional) - seed للتنويع الذكي
- * - variationStrategy: string (optional) - استراتيجية التنويع
- * - variationOffset: number (optional) - معامل التنويع
  * - firstWeekShifts: object (optional) - شفتات أول أسبوع للاستمرارية
  * - lastWeekShifts: object (optional) - شفتات آخر أسبوع للاستمرارية
  * - lockedCells: [{employee_id, date, symbol}] (optional) - خلايا مقفلة لا يغيّرها التوليد
