@@ -601,3 +601,10 @@ html.dark .shift-off {
 }
 html.dark .schedule-table td { border-color: rgb(51 65 85 / 0.6); }
 html.dark .schedule-table th { background: #172033; border-bottom-color: #2a3649; }
+
+/* v2: ارتفاع صفوف الجدول مريح (كان 56px تقريباً فيطوّل الجدول) */
+.schedule-table td.shift-cell { padding: 3px; min-height: 0; }
+.schedule-table td.shift-cell input,
+.schedule-table td input { padding: 6px 2px; font-size: 0.8rem; }
+.schedule-table th { padding: 6px 4px; }
+.schedule-table tfoot td { padding: 6px 4px; }

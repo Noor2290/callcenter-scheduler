@@ -704,6 +704,13 @@ export default function ScheduleGrid() {
     });
   }
 
+  // v2: رسائل النجاح تختفي بعد 5 ثواني (الأخطاء والتنبيهات تبقى)
+  useEffect(() => {
+    if (!msg || !msg.startsWith('✅') || msg.includes('⚠️')) return;
+    const t = setTimeout(() => setMsg(''), 5000);
+    return () => clearTimeout(t);
+  }, [msg]);
+
   // v2: هل فيه شغل ما انحفظ؟ (معاينة جديدة أو تعديلات)
   const hasUnsavedEdits = useMemo(() => {
     if (!data) return false;
@@ -757,10 +764,11 @@ export default function ScheduleGrid() {
 
   return (
     <>
-    <div className="space-y-6">
-      {/* معلومات الجدول */}
+    <div className="space-y-4">
+      {/* v2: معلومات الجدول + الأزرار في بطاقة وحدة (توفّر مساحة للجدول) */}
+      <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm space-y-3">
       {data && (
-        <div className="flex flex-wrap items-center gap-4 px-5 py-3 bg-white rounded-xl border border-slate-200 shadow-sm">
+        <div className="flex flex-wrap items-center gap-4 px-2 pb-3 border-b border-slate-100">
           <span className="text-sm font-bold text-slate-800">
             📅 {getMonthName(data.month.month)} {data.month.year}
           </span>
@@ -806,7 +814,7 @@ export default function ScheduleGrid() {
       )}
       
       {/* أزرار التحكم */}
-      <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm">
+      <div>
       <div className="flex gap-2 items-center flex-wrap">
         {/* زر توليد جدول الشهر التالي */}
         <button
@@ -994,6 +1002,7 @@ export default function ScheduleGrid() {
         </label>
       </div>
       </div>
+      </div>
       
       {/* رسالة الحالة */}
       {msg && (
@@ -1152,8 +1161,8 @@ export default function ScheduleGrid() {
           <span className="text-sm">جاري تحميل الجدول...</span>
         </div>
       ) : (
-        <div className="overflow-auto rounded-xl border border-slate-200" dir="ltr" style={{maxHeight: '72vh'}}>
-          <table className="min-w-full text-xs schedule-table">
+        <div className="overflow-x-auto rounded-xl border border-slate-200" dir="ltr" data-note="v2: بدون تمرير داخلي، والعرض يتمدد مع الشاشة">
+          <table className="w-full text-xs schedule-table">
             <thead>
               <tr>
                 <th className="p-3 text-right font-semibold sticky right-0 top-0 bg-slate-800 z-30">الموظفة</th>
@@ -1172,10 +1181,10 @@ export default function ScheduleGrid() {
             <tbody>
               {data.employees.map((emp, empIdx) => (
                 <tr key={emp.id} className={empIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
-                  <td className="p-2 whitespace-nowrap text-left font-bold text-slate-900 sticky right-0 bg-inherit border-l border-slate-200 z-10 min-w-[140px]">
+                  <td className="px-2 py-1 whitespace-nowrap text-left font-bold text-slate-900 sticky right-0 bg-inherit border-l border-slate-200 z-10 min-w-[140px]">
                     {emp.name}
                   </td>
-                  <td className="p-2 text-center text-slate-400 text-xs border-l border-slate-200">{emp.code || '-'}</td>
+                  <td className="px-2 py-1 text-center text-slate-400 text-xs border-l border-slate-200">{emp.code || '-'}</td>
                   {headerDays.map((dStr, idx) => {
                     const iso = toISO(data.month.year, data.month.month, Number(dStr));
                     const val = grid[String(emp.id)]?.[iso] ?? '';

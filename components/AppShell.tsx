@@ -65,7 +65,8 @@ export default function AppShell({ children }: PropsWithChildren) {
       </header>
       
       {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      {/* v2: صفحة الجدول تاخذ عرض الشاشة كامل */}
+      <main className={clsx("mx-auto px-4 sm:px-6 lg:px-8", pathname === "/preview" ? "max-w-[1920px] py-4" : "max-w-7xl py-8")}>
         {children}
       </main>
       
