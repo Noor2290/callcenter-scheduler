@@ -45,6 +45,7 @@ import {
   getDay,
   parseISO
 } from "date-fns";
+import { snapshotMonth } from "./backups";
 
 import supabaseServer from "@/app/lib/supabaseServer";
 
@@ -1317,6 +1318,7 @@ export async function generateSchedule({
   
   if (!preview) {
     console.log(`\n[7] الحفظ في قاعدة البيانات...`);
+    await snapshotMonth(sb as any, year, month, 'قبل التوليد');
     
     await sb.from("assignments").delete().eq("month_id", monthRow.id);
     const { error: insertErr } = await sb.from("assignments").insert(rows);

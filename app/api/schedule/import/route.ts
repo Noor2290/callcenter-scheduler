@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import ExcelJS from 'exceljs';
 import supabaseServer from '@/app/lib/supabaseServer';
 import { generateSchedule, classifySymbol } from '@/app/lib/scheduler';
+import { snapshotMonth } from '@/app/lib/backups';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -287,6 +288,9 @@ export async function POST(req: NextRequest) {
     // - التعديلات تنسجل في تقرير التعديلات وتنقفل (إعادة التوليد تحترمها)
     // - توليد الشهر الجاي يقرأ هذا الجدول (استمرارية الشفتات والإجازات)
     // ═══════════════════════════════════════════════════════════════════════
+    // v2: نسخة احتياطية قبل اعتماد الملف (زر التراجع)
+    await snapshotMonth(sb as any, year, month, 'قبل استيراد Excel');
+
     const BATCH = 500;
     for (let i = 0; i < uniqueRows.length; i += BATCH) {
       const chunk = uniqueRows.slice(i, i + BATCH).map((r) => ({ ...r, month_id: monthRow.id }));

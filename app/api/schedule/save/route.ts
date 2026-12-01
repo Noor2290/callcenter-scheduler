@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseServer from '@/app/lib/supabaseServer';
+import { snapshotMonth } from '@/app/lib/backups';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -40,6 +41,9 @@ export async function POST(req: NextRequest) {
     const rows = Array.from(map.values());
 
     if (rows.length === 0) return NextResponse.json({ ok: true, updated: 0 });
+
+    // v2: نسخة احتياطية قبل الكتابة (زر التراجع)
+    await snapshotMonth(sb as any, year, month, 'قبل الحفظ');
 
     // Upsert by (employee_id, date)
     const { error: upErr } = await sb.from('assignments').upsert(rows, { onConflict: 'employee_id,date' });

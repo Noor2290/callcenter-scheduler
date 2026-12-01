@@ -60,6 +60,13 @@ function classifySymbol(symbol: string): 'M' | 'E' | 'B' | null {
 
 type EditLog = Record<string, { from: string; to: string }>; // "empId|date" → {from, to}
 const DAY_NAMES_AR = ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
+function formatBackupTime(iso: string) {
+  try {
+    return new Date(iso).toLocaleString('ar-SA-u-nu-latn', {
+      timeZone: 'Asia/Riyadh', weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit',
+    });
+  } catch { return iso; }
+}
 const cellKey = (empId: string, iso: string) => `${empId}|${iso}`;
 const ymOf = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}`;
 
@@ -72,6 +79,9 @@ export default function ScheduleGrid() {
   const [lockMode, setLockMode] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [allReport, setAllReport] = useState<any>(null);
+  // ↩️ v2: النسخ الاحتياطية (زر التراجع)
+  const [backups, setBackups] = useState<{ index: number; at: string; reason: string; cells: number }[] | null>(null);
+  const [restoring, setRestoring] = useState(false);
   const [data, setData] = useState<MonthData | null>(null);
   const [grid, setGrid] = useState<Record<string, Record<string, string>>>({}); // empId -> dateISO -> symbol (local edits only)
   const [gridOriginal, setGridOriginal] = useState<Record<string, Record<string, string>>>({}); // snapshot from server
@@ -183,6 +193,47 @@ export default function ScheduleGrid() {
   function clearAllLocks() {
     setLocks(new Set());
     setMsg('🔓 تم فك كل الأقفال');
+  }
+
+  async function openBackups() {
+    if (backups) { setBackups(null); return; } // ضغطة ثانية تسكّر القائمة
+    if (!settings.year || !settings.month) return;
+    try {
+      const res = await fetch(`/api/schedule/backups/${settings.year}/${settings.month}`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      setBackups(json.items || []);
+    } catch (e: any) {
+      setMsg('❌ ' + (e?.message || 'فشل تحميل النسخ'));
+    }
+  }
+
+  async function restoreFromBackup(index: number) {
+    if (!settings.year || !settings.month) return;
+    setRestoring(true);
+    try {
+      const res = await fetch(`/api/schedule/backups/${settings.year}/${settings.month}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ index }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error);
+      const sRes = await fetch(`/api/schedule/${settings.year}/${settings.month}`);
+      const sJson = await sRes.json();
+      if (sRes.ok) {
+        setData(sJson);
+        updateGridFromData(sJson);
+        setIsPreviewMode(false);
+        await loadMeta(settings.year, settings.month);
+      }
+      setBackups(null);
+      setMsg(`✅ رجع الجدول لنسخة ${formatBackupTime(json.at)}. وإذا غيّرتي رأيك، الوضع اللي كان قبل التراجع محفوظ كنسخة بعد.`);
+    } catch (e: any) {
+      setMsg('❌ ' + (e?.message || 'فشل الاسترجاع'));
+    } finally {
+      setRestoring(false);
+    }
   }
 
   async function loadAllReport() {
@@ -861,6 +912,17 @@ export default function ScheduleGrid() {
           <span>تحميل المحفوظ</span>
         </button>
         
+        {/* ↩️ v2: زر التراجع */}
+        <button
+          onClick={openBackups}
+          className={`order-5 ${backups ? 'ring-2 ring-slate-400' : ''} inline-flex items-center gap-2 h-9 px-3.5 text-sm font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50`}
+          title="رجّعي الجدول لنسخة قبل آخر حفظ أو استيراد"
+          disabled={isPending || restoring}
+        >
+          <span>↩️</span>
+          <span>تراجع</span>
+        </button>
+
         {/* زر حفظ التعديلات */}
         <button 
           onClick={saveChanges}
@@ -944,6 +1006,36 @@ export default function ScheduleGrid() {
         }`}>
           <span>{msg.startsWith('✅') ? '✅' : msg.startsWith('❌') ? '❌' : 'ℹ️'}</span>
           <span>{msg.replace(/^[✅❌]\s*/, '')}</span>
+        </div>
+      )}
+
+      {backups && (
+        <div className="p-4 bg-white rounded-xl border-2 border-slate-300 shadow-sm space-y-3 text-sm" dir="rtl">
+          <div className="font-bold text-slate-800">↩️ نسخ {getMonthName(settings.month!)} {settings.year} المحفوظة</div>
+          {backups.length === 0 ? (
+            <div className="text-slate-500">ما فيه نسخ للحين. النظام يحفظ نسخة تلقائياً قبل كل حفظ أو استيراد Excel، ويحتفظ بآخر 5.</div>
+          ) : (
+            <>
+              <div className="text-slate-500">اختاري النسخة اللي تبين ترجعين لها. الجدول الحالي ينحفظ كنسخة قبل الاسترجاع، فتقدرين ترجعين له.</div>
+              <ul className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
+                {backups.map((b) => (
+                  <li key={b.index} className="flex flex-wrap items-center justify-between gap-2 p-3">
+                    <div>
+                      <div className="font-medium text-slate-800">{formatBackupTime(b.at)}</div>
+                      <div className="text-xs text-slate-500">{b.reason} · {b.cells} خانة</div>
+                    </div>
+                    <button
+                      onClick={() => restoreFromBackup(b.index)}
+                      disabled={restoring}
+                      className="h-9 px-4 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-sm font-medium disabled:opacity-50"
+                    >
+                      {restoring ? 'جاري الاسترجاع...' : 'استرجاع هذي النسخة'}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </div>
       )}
 
