@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateSchedule, classifySymbol } from '@/app/lib/scheduler';
+import { withReadCache } from '@/app/lib/readCache';
 import supabaseServer from '@/app/lib/supabaseServer';
 import { format } from 'date-fns';
 
@@ -130,7 +131,10 @@ export async function POST(req: NextRequest) {
     console.log(`  - prevMonthLastWeekShifts: ${prevMonthLastWeekShifts ? Object.keys(prevMonthLastWeekShifts).length + ' employees' : 'undefined'}`);
     console.log(`  - weekStartDay: ${weekStartDay}`);
     
+    // v2: كل المحاولات تقرأ من قاعدة البيانات مرة وحدة بس
+    const cachedClient = withReadCache(sb as any, { idempotentUpserts: ['months'] });
     const runOnce = (seedValue: number) => generateSchedule({
+      client: preview ? cachedClient : undefined,
       year: Number(finalYear),
       month: Number(finalMonth),
       preview,

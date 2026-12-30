@@ -205,7 +205,8 @@ export async function generateSchedule({
   lastWeekShifts,
   prevMonthLastWeekShifts,
   weekStartDay,
-  lockedCells
+  lockedCells,
+  client
 }: {
   year: number;
   month: number;
@@ -216,8 +217,18 @@ export async function generateSchedule({
   prevMonthLastWeekShifts?: Record<string, 'Morning' | 'Evening'>; // شفتات الشهر السابق (مصدر مستقل من DB للاستمرارية)
   weekStartDay?: number;
   lockedCells?: LockedCell[];   // 🔒 خلايا عدّلتها المسؤولة وقفلتها
+  client?: ReturnType<typeof supabaseServer>; // v2: عميل مشترك (مع حفظ القراءات) لعدة محاولات
 }) {
-  const sb = supabaseServer();
+  const sb = client ?? supabaseServer();
+
+  // v2: القراءات المستقلة تنطلب مع بعض بدل وحدة ورا الثانية (أسرع)
+  const [empRes, fixedRes, settingsRes, vacRes, offRes] = await Promise.all([
+    sb.from("employees").select("*").order("name"),
+    sb.from("fixed_shifts").select("*"),
+    sb.from("settings").select("key, value"),
+    sb.from("requests").select("*").eq("type", "Vacation"),
+    sb.from("requests").select("*").eq("type", "OffRequest"),
+  ]);
   
   // إذا لم يتم تمرير seed، نستخدم وقت عشوائي
   const actualSeed = seed ?? Date.now();
@@ -244,13 +255,13 @@ export async function generateSchedule({
   }
 
   // تحميل الموظفات
-  const { data: empData } = await sb.from("employees").select("*").order("name");
+  const { data: empData } = empRes;
   const allEmployees: Employee[] = (empData || []) as Employee[];
   console.log(`[1] عدد الموظفات: ${allEmployees.length}`);
   console.log(`[1] أسماء الموظفات:`, allEmployees.map(e => `${e.name} (${e.id})`).join(', '));
 
   // تحميل الشفتات الثابتة (جميعها مؤقتة بفترة زمنية)
-  const { data: fixedShiftsData } = await sb.from("fixed_shifts").select("*");
+  const { data: fixedShiftsData } = fixedRes;
   
   // Map للشفتات الثابتة المؤقتة (جميعها لها تواريخ)
   // v2: الموظفة ممكن يكون لها أكثر من فترة تثبيت (قبل: تنحفظ آخر وحدة بس وتضيع الباقي)
@@ -264,7 +275,7 @@ export async function generateSchedule({
   console.log(`[1] فترات التثبيت: ${fixedShiftsData?.length ?? 0}`);
 
   // تحميل الإعدادات (المصدر الوحيد للحقيقة)
-  const { data: settingsData } = await sb.from("settings").select("key, value");
+  const { data: settingsData } = settingsRes;
   const settingsMap: Record<string, string> = {};
   for (const s of settingsData || []) {
     if (s.key) settingsMap[s.key] = s.value ?? "";
@@ -365,8 +376,8 @@ export async function generateSchedule({
   }
 
   // تحميل الإجازات والطلبات
-  const { data: vacationData } = await sb.from("requests").select("*").eq("type", "Vacation");
-  const { data: offRequestData } = await sb.from("requests").select("*").eq("type", "OffRequest");
+  const { data: vacationData } = vacRes;
+  const { data: offRequestData } = offRes;
   
   const vacationSet = new Set<string>();
   for (const v of vacationData || []) {
