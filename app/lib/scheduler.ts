@@ -889,6 +889,7 @@ export async function generateSchedule({
   
   // weekIndex -> empId -> dateISO
   const weeklyOffDays = new Map<number, Map<string, string>>();
+  const partTimeIds = new Set(allEmployees.filter(e => e.employment_type === "PartTime").map(e => String(e.id)));
 
   // ═══════════════════════════════════════════════════════════════════
   // v2: الأسبوع المشترك مع الشهر السابق
@@ -949,12 +950,15 @@ export async function generateSchedule({
     const slackOf = (iso: string, shift: string) => {
       if (shift !== "Morning" && shift !== "Evening") return 0;
       let avail = 0;
+      let lateAvail = 0; // اللي يقدرون يكونون لين 11 (المساء غير الدوام الجزئي)
       for (const [eid, st] of shiftMapThisWeek) {
-        if (st === shift && !isOnVacation(eid, iso)) avail++;
+        if (st === shift && !isOnVacation(eid, iso) && offMap.get(eid) !== iso) {
+          avail++;
+          if (shift === "Evening" && !partTimeIds.has(eid)) lateAvail++;
+        }
       }
-      const offs = dayShiftOff.get(`${iso}_${shift}`) || 0;
       const r = reqFor(iso);
-      return avail - offs - (shift === "Morning" ? r.m : r.e);
+      return { slack: avail - (shift === "Morning" ? r.m : r.e), late: shift === "Evening" ? lateAvail - LATE_MIN : 99 };
     };
 
     const pickDay = (empId: string): string | null => {
@@ -965,7 +969,10 @@ export async function generateSchedule({
       if (candidates.length === 0) return null;
       candidates.sort((x, y) => {
         const kx = slackOf(x, shift), ky = slackOf(y, shift);
-        if (kx !== ky) return ky - kx; // الأكثر زيادة أول
+        // v2: أولاً نحمي قاعدة "4 لين 11" (أهم من عدد المساء الكلي)
+        const lx = Math.min(0, kx.late), ly = Math.min(0, ky.late);
+        if (lx !== ly) return ly - lx;
+        if (kx.slack !== ky.slack) return ky.slack - kx.slack; // الأكثر زيادة أول
         const sx = dayShiftOff.get(`${x}_${shift}`) || 0;
         const sy = dayShiftOff.get(`${y}_${shift}`) || 0;
         if (sx !== sy) return sx - sy;
@@ -1028,18 +1035,28 @@ export async function generateSchedule({
 
     // 🐛 v2: آخر أسبوع ناقص (الشهر ينتهي وسط الأسبوع وباقي أقل من 3 أيام)
     // قبل: كل الموظفات ياخذون إجازتهم في نفس اليوم/اليومين (مثلاً 14 إجازة يوم الأحد 31)
-    // الحين: تتأجل للشهر الجاي، اللي يكمّل نفس الأسبوع ويشوف إنها ما أخذتها
+    // الحين: ناخذ اللي يتحمله اليوم (إجازتين بالكثير، وبدون ما ينكسر "4 لين 11")
+    // والباقي يتأجل للشهر الجاي، اللي يكمّل نفس الأسبوع ويشوف إنها ما أخذتها
     const isLastWeek = weekIndex === weeks[weeks.length - 1];
-    const deferToNextMonth = isLastWeek && hasSharedWeekAtEnd && offDaysForOthers.length < 3;
+    const partialEnd = isLastWeek && hasSharedWeekAtEnd && offDaysForOthers.length < 3;
 
     // 3) الباقي: كل موظفة تاخذ إجازة أسبوعية (مضمونة)
     let noDay = 0;
-    for (const emp of (deferToNextMonth ? [] : shuffledEmps)) {
+    let deferred = 0;
+    for (const emp of shuffledEmps) {
       const empId = String(emp.id);
       if (!needsOff(empId)) continue;
       const iso = pickDay(empId);
-      if (iso) giveOff(empId, iso); else noDay++;
+      if (!iso) { noDay++; continue; }
+      if (partialEnd) {
+        const shift = shiftMapThisWeek.get(empId) ?? "Other";
+        const tooFull = (dayOffCount.get(iso) || 0) >= 2;
+        const breaksLate = shift === "Evening" && !partTimeIds.has(empId) && slackOf(iso, shift).late <= 0;
+        if (tooFull || breaksLate) { deferred++; continue; } // تاخذها بداية الشهر الجاي
+      }
+      giveOff(empId, iso);
     }
+    if (deferred) console.log(`    - الأسبوع ${weekIndex}: ${deferred} إجازة تأجلت للشهر الجاي (نفس الأسبوع)`);
 
     const offCounts: Record<string, number> = {};
     for (const [day, count] of dayOffCount) if (count > 0) offCounts[day] = count;
