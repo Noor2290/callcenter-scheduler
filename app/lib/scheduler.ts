@@ -1012,9 +1012,11 @@ export async function generateSchedule({
     }
 
     // 2) طلبات OFF المسبقة تنحترم دائماً
+    // 🐛 v2: قبل كان يتجاهل الطلب إذا الموظفة عندها إجازة V في نفس الأسبوع
+    // (وأي طلب ثاني في نفس الأسبوع ينطبق في البناء اليومي تحت)
     for (const emp of shuffledEmps) {
       const empId = String(emp.id);
-      if (!needsOff(empId)) continue;
+      if (offMap.has(empId)) continue;
       for (const d of workDays) {
         const iso = format(d, "yyyy-MM-dd");
         if (offRequestSet.has(`${empId}_${iso}`) && !isLockedWork(empId, iso)) {
@@ -1088,7 +1090,7 @@ export async function generateSchedule({
       if (tooqEmployee && empId === String(tooqEmployee.id)) {
         if (vacationSet.has(`${empId}_${dateISO}`)) {
           symbol = VAC;
-        } else if (weekOffMap.get(empId) === dateISO) {
+        } else if (weekOffMap.get(empId) === dateISO || offRequestSet.has(`${empId}_${dateISO}`)) {
           symbol = OFF;
         } else {
           symbol = getShiftSymbol(emp, "Evening");
@@ -1100,7 +1102,7 @@ export async function generateSchedule({
       }
       // 1. موظفة Between Shift
       else if (betweenEmployee && empId === String(betweenEmployee.id)) {
-        if (weekOffMap.get(empId) === dateISO) {
+        if (weekOffMap.get(empId) === dateISO || offRequestSet.has(`${empId}_${dateISO}`)) {
           symbol = OFF;
         } else if (vacationSet.has(`${empId}_${dateISO}`)) {
           symbol = VAC;
@@ -1112,8 +1114,8 @@ export async function generateSchedule({
       else if (vacationSet.has(`${empId}_${dateISO}`)) {
         symbol = VAC;
       }
-      // 4. OFF الأسبوعي
-      else if (weekOffMap.get(empId) === dateISO) {
+      // 4. OFF الأسبوعي + كل طلبات OFF (حتى لو أكثر من طلب في الأسبوع)
+      else if (weekOffMap.get(empId) === dateISO || offRequestSet.has(`${empId}_${dateISO}`)) {
         symbol = OFF;
       }
       // 5. موظفة لها شفت محدد هذا الأسبوع
