@@ -130,11 +130,11 @@ export async function POST(req: NextRequest) {
     console.log(`  - prevMonthLastWeekShifts: ${prevMonthLastWeekShifts ? Object.keys(prevMonthLastWeekShifts).length + ' employees' : 'undefined'}`);
     console.log(`  - weekStartDay: ${weekStartDay}`);
     
-    const result = await generateSchedule({
+    const runOnce = (seedValue: number) => generateSchedule({
       year: Number(finalYear),
       month: Number(finalMonth),
       preview,
-      seed: Number(seed),
+      seed: seedValue,
       firstWeekShifts,           // شفتات أول أسبوع (لحفظ التوزيع عند إعادة التوليد)
       lastWeekShifts,            // شفتات آخر أسبوع (لحفظ التوزيع عند إعادة التوليد)
       prevMonthLastWeekShifts,   // 🔒 HARD RULE: شفتات الشهر السابق (مصدر مستقل من DB)
@@ -142,6 +142,56 @@ export async function POST(req: NextRequest) {
       // 🔒 خلايا مقفلة من الواجهة (النظام يرتب الباقي حولها)
       lockedCells: Array.isArray(body.lockedCells) ? body.lockedCells : undefined
     });
+
+    // ═══════════════════════════════════════════════════════════════════
+    // v2: "توليد جدول جديد" يجرّب عدة جداول ويختار أفضلها
+    // - يستبعد أي جدول طلع قبل في نفس الجلسة (avoidHashes)
+    // - يستبعد اللي يشبه المعروض حالياً بأكثر من 70% (current)
+    // - من الباقي ياخذ اللي فيه أقل نقص تغطية، وعند التساوي الأكثر اختلافاً
+    // (فقط للمعاينة؛ الحفظ المباشر يولّد مرة وحدة)
+    // ═══════════════════════════════════════════════════════════════════
+    const current: Record<string, string> | undefined =
+      body.current && typeof body.current === 'object' ? body.current : undefined;
+    const avoidHashes = new Set<string>(Array.isArray(body.avoidHashes) ? body.avoidHashes.map(String) : []);
+    const ATTEMPTS = preview && (current || avoidHashes.size) ? 6 : 1;
+    const MIN_DIFF = 30; // %
+
+    const hashOf = (rows: { employee_id: string; date: string; symbol: string }[]) => {
+      const str = rows.map(r => `${r.employee_id}|${r.date}|${r.symbol}`).sort().join(';');
+      let h = 5381;
+      for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+      return (h >>> 0).toString(36);
+    };
+    const diffPct = (rows: { employee_id: string; date: string; symbol: string }[]) => {
+      if (!current) return 100;
+      let n = 0, d = 0;
+      for (const r of rows) {
+        const k = `${r.employee_id}|${r.date}`;
+        if (!(k in current)) continue;
+        if (new Date(r.date + 'T12:00:00').getDay() === 5) continue; // الجمعة ثابتة
+        n++;
+        if ((current[k] || '').toUpperCase() !== String(r.symbol).toUpperCase()) d++;
+      }
+      return n ? Math.round((100 * d) / n) : 100;
+    };
+
+    let best: any = null;
+    let bestScore: [number, number, number] | null = null; // [مكرر/مشابه؟, النقص, -الاختلاف]
+    for (let i = 0; i < ATTEMPTS; i++) {
+      const candSeed = Number(seed) + i * 104729;
+      const cand: any = await runOnce(candSeed);
+      const rows = cand?.assignments ?? [];
+      const hash = hashOf(rows);
+      const diff = diffPct(rows);
+      const rejected = avoidHashes.has(hash) || diff < MIN_DIFF ? 1 : 0;
+      const shortfall = Number(cand?.debug?.shortfall ?? 0);
+      const score: [number, number, number] = [rejected, shortfall, -diff];
+      if (!bestScore || score[0] < bestScore[0] || (score[0] === bestScore[0] && (score[1] < bestScore[1] || (score[1] === bestScore[1] && score[2] < bestScore[2])))) {
+        best = { ...cand, variation: { hash, diffPercent: diff, attempts: ATTEMPTS, shortfall, repeated: avoidHashes.has(hash) } };
+        bestScore = score;
+      }
+    }
+    const result = best;
 
     const durationMs = Date.now() - started;
     return NextResponse.json({ ...(result ?? {}), durationMs });

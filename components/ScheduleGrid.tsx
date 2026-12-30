@@ -84,6 +84,8 @@ export default function ScheduleGrid() {
   // ↩️ v2: النسخ الاحتياطية (زر التراجع)
   const [backups, setBackups] = useState<{ index: number; at: string; reason: string; cells: number }[] | null>(null);
   const [restoring, setRestoring] = useState(false);
+  // v2: بصمات الجداول اللي انعرضت في هذي الجلسة لكل شهر (عشان ما يتكرر جدول)
+  const [seenHashes, setSeenHashes] = useState<Record<string, string[]>>({});
   const [data, setData] = useState<MonthData | null>(null);
   const [grid, setGrid] = useState<Record<string, Record<string, string>>>({}); // empId -> dateISO -> symbol (local edits only)
   const [gridOriginal, setGridOriginal] = useState<Record<string, Record<string, string>>>({}); // snapshot from server
@@ -380,6 +382,18 @@ export default function ScheduleGrid() {
           seed: newSeed,
           firstWeekShifts,
           lastWeekShifts,
+          // v2: الجدول المعروض حالياً + اللي انعرض قبل → السيرفر يجرّب عدة جداول ويرجّع مختلف وأفضل
+          current: (() => {
+            const ym = ymOf(year, month);
+            const out: Record<string, string> = {};
+            for (const empId of Object.keys(grid)) {
+              for (const [iso, sym] of Object.entries(grid[empId] || {})) {
+                if (iso.startsWith(ym) && sym) out[`${empId}|${iso}`] = String(sym);
+              }
+            }
+            return Object.keys(out).length ? out : undefined;
+          })(),
+          avoidHashes: seenHashes[ymOf(year, month)] ?? [],
           // 🔒 الخلايا المقفلة: النظام ما يغيّرها ويرتّب الباقي حولها
           lockedCells: [...locks]
             .map((k) => {
@@ -399,6 +413,11 @@ export default function ScheduleGrid() {
         return next;
       });
       
+      if (json.variation?.hash) {
+        const ym = ymOf(year, month);
+        setSeenHashes((prev) => ({ ...prev, [ym]: [...(prev[ym] ?? []), json.variation.hash].slice(-50) }));
+      }
+
       // دائماً اعرض الجدول بعد التوليد حتى لو ناقص أو فيه تحذير
       updateGridFromData(json);
       setIsPreviewMode(true);
@@ -413,7 +432,11 @@ export default function ScheduleGrid() {
         setMsg('⚠️ تم التوليد لكن لا توجد بيانات كافية للجدول (راجع الإعدادات أو الموظفات)');
       } else {
         const lockText = json.debug?.lockedCells ? ` مع الحفاظ على ${json.debug.lockedCells} خلية مقفلة 🔒` : '';
-        setMsg(`✨ تم توليد جدول جديد بنجاح${lockText}!`);
+        const v = json.variation;
+        const varText = v && v.attempts > 1
+          ? ` — جرّبت ${v.attempts} جداول واخترت الأفضل، ومختلف عن السابق بنسبة ${v.diffPercent}٪`
+          : '';
+        setMsg(`✅ تم توليد جدول جديد${varText}${lockText}`);
       }
     } catch (err: any) {
       setMsg('❌ خطأ: ' + (err.message || 'غير معروف'));
@@ -770,8 +793,16 @@ export default function ScheduleGrid() {
   return (
     <>
     <div className="space-y-4">
+      {/* v2: عنوان يظهر في الطباعة بس */}
+      {data && (
+        <div className="print-only print-title">
+          <div>جدول مناوبات مركز الاتصالات — {getMonthName(data.month.month)} {data.month.year}</div>
+          <div className="print-sub">Makkah Medical Center · Call Center · {data.month.year}-{String(data.month.month).padStart(2, '0')}</div>
+        </div>
+      )}
+
       {/* v2: معلومات الجدول + الأزرار في بطاقة وحدة (توفّر مساحة للجدول) */}
-      <div className="p-3 bg-white rounded-xl border border-slate-200 shadow-sm space-y-3">
+      <div className="no-print p-3 bg-white rounded-xl border border-slate-200 shadow-sm space-y-3">
       {data && (
         <div className="flex flex-wrap items-center gap-4 px-2 pb-3 border-b border-slate-100">
           <span className="text-sm font-bold text-slate-800">
@@ -980,6 +1011,17 @@ export default function ScheduleGrid() {
         
         <div className="order-10 hidden sm:block h-6 w-px bg-slate-200 mx-1"></div>
         
+        {/* v2: طباعة / حفظ PDF */}
+        <button
+          onClick={() => window.print()}
+          className="order-11 inline-flex items-center gap-2 h-9 px-3.5 text-sm font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors disabled:opacity-50"
+          title="يفتح نافذة الطباعة: اطبعي مباشرة أو اختاري (حفظ كـ PDF)"
+          disabled={!data}
+        >
+          <span>🖨️</span>
+          <span>طباعة / PDF</span>
+        </button>
+
         {/* زر تصدير Excel */}
         <button 
           onClick={exportExcel} 
@@ -1012,7 +1054,7 @@ export default function ScheduleGrid() {
       
       {/* رسالة الحالة */}
       {msg && (
-        <div className={`text-sm px-4 py-2.5 rounded-lg flex items-center gap-2.5 ${
+        <div className={`no-print text-sm px-4 py-2.5 rounded-lg flex items-center gap-2.5 ${
           msg.startsWith('✅') 
             ? 'bg-green-50 text-green-800 border border-green-200' 
             : msg.startsWith('❌') 
@@ -1025,7 +1067,7 @@ export default function ScheduleGrid() {
       )}
 
       {backups && (
-        <div className="p-4 bg-white rounded-xl border-2 border-slate-300 shadow-sm space-y-3 text-sm" dir="rtl">
+        <div className="no-print p-4 bg-white rounded-xl border-2 border-slate-300 shadow-sm space-y-3 text-sm" dir="rtl">
           <div className="font-bold text-slate-800">↩️ نسخ {getMonthName(settings.month!)} {settings.year} المحفوظة</div>
           {backups.length === 0 ? (
             <div className="text-slate-500">ما فيه نسخ للحين. النظام يحفظ نسخة تلقائياً قبل كل حفظ أو استيراد Excel، ويحتفظ بآخر 5.</div>
@@ -1057,7 +1099,7 @@ export default function ScheduleGrid() {
       {importPreview && (() => {
         const i = importPreview.info;
         return (
-          <div className="p-5 bg-white rounded-xl border-2 border-sky-300 shadow-sm space-y-3 text-sm" dir="rtl">
+          <div className="no-print p-5 bg-white rounded-xl border-2 border-sky-300 shadow-sm space-y-3 text-sm" dir="rtl">
             <div className="text-base font-bold text-slate-800">
               📥 تعرّفت على جدول {getMonthName(i.month)} {i.year} من الملف ({i.employees} موظفة)
             </div>
@@ -1115,7 +1157,7 @@ export default function ScheduleGrid() {
       })()}
 
       {lockMode && (
-        <div className="text-sm px-4 py-2.5 rounded-lg bg-violet-50 text-violet-800 border border-violet-200">
+        <div className="no-print text-sm px-4 py-2.5 rounded-lg bg-violet-50 text-violet-800 border border-violet-200">
           🔒 وضع القفل شغّال: اضغطي على أي خلية لقفلها أو فكها. بعدها اضغطي "توليد جدول جديد" والنظام يرتّب الباقي حول الخلايا المقفلة.
         </div>
       )}
@@ -1133,7 +1175,7 @@ export default function ScheduleGrid() {
         }
         const sorted = (m: Map<string, number>) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
         return (
-          <div className="p-4 bg-white rounded-xl border border-amber-200 shadow-sm space-y-4 text-sm" dir="rtl">
+          <div className="no-print p-4 bg-white rounded-xl border border-amber-200 shadow-sm space-y-4 text-sm" dir="rtl">
             <div className="font-bold text-slate-800">📝 تعديلات هذا الشهر على اللي ولّده النظام: {entries.length} خلية</div>
             {entries.length === 0 ? (
               <div className="text-slate-500">ما فيه تعديلات يدوية.</div>
@@ -1167,6 +1209,7 @@ export default function ScheduleGrid() {
           <span className="text-sm">جاري تحميل الجدول...</span>
         </div>
       ) : (
+        <>
         <div className="overflow-x-auto rounded-xl border border-slate-200" dir="ltr" data-note="v2: بدون تمرير داخلي، والعرض يتمدد مع الشاشة">
           <table className="w-full text-xs schedule-table">
             <thead>
@@ -1265,10 +1308,21 @@ export default function ScheduleGrid() {
             )}
           </table>
         </div>
+        <div className="print-only print-legend">
+          {([
+            ['MA1', '07:00-16:00'], ['MA2', '08:00-17:00'], ['M2', '07:00-15:00'], ['PT4', '08:00-12:00'], ['PT3', '07:00-11:00'],
+            ['EA1', '14:00-23:00'], ['E1', '13:00-21:00'], ['E2', '14:00-22:00'], ['E4', '15:00-23:00'], ['PT5', '17:00-21:00'],
+            ['B', '11:00-20:00'], ['B1', '12:00-21:00'], ['BT1', '11:00-19:00'], ['BT2', '12:00-20:00'], ['MA3', '12:00-21:00'],
+            ['V', 'إجازة سنوية'], ['O', 'إجازة'],
+          ] as const).map(([c, t]) => (
+            <span key={c}><b>{c}</b> {t}</span>
+          ))}
+        </div>
+        </>
       )}
       
       {/* Legend */}
-      <div className="flex flex-wrap items-center gap-3 px-4 py-2.5 bg-white rounded-xl border border-slate-200 text-xs">
+      <div className="no-print flex flex-wrap items-center gap-3 px-4 py-2.5 bg-white rounded-xl border border-slate-200 text-xs">
         <span className="font-semibold text-slate-500">دليل:</span>
         <div className="flex items-center gap-1">
           <span className="w-5 h-5 rounded shift-morning flex items-center justify-center font-bold text-[10px]">M</span>

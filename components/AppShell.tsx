@@ -20,7 +20,7 @@ export default function AppShell({ children }: PropsWithChildren) {
   return (
     <div className="min-h-screen bg-[var(--background)] text-[var(--foreground)]">
       {/* Header */}
-      <header className="sticky top-0 z-40 border-b border-[var(--border)] bg-white/90 backdrop-blur-md shadow-sm">
+      <header className="no-print sticky top-0 z-40 border-b border-[var(--border)] bg-white/90 backdrop-blur-md shadow-sm">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center gap-3 sm:gap-8">
           {/* Logo */}
           <Link href="/" className="flex items-center gap-3 group">
@@ -71,7 +71,7 @@ export default function AppShell({ children }: PropsWithChildren) {
       </main>
       
       {/* Footer */}
-      <footer className="border-t border-[var(--border)] bg-white mt-auto">
+      <footer className="no-print border-t border-[var(--border)] bg-white mt-auto">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between text-xs text-[var(--muted)]">
           <span className="flex items-center gap-2">
             <span>©</span>
@@ -97,6 +97,13 @@ function ThemeToggle() {
   const [dark, setDark] = useState(false);
   useEffect(() => {
     setDark(document.documentElement.classList.contains("dark"));
+    // الطباعة دائماً بالألوان الفاتحة (حتى لو الموقع ليلي)
+    let wasDark = false;
+    const before = () => { wasDark = document.documentElement.classList.contains("dark"); document.documentElement.classList.remove("dark"); };
+    const after = () => { if (wasDark) document.documentElement.classList.add("dark"); };
+    window.addEventListener("beforeprint", before);
+    window.addEventListener("afterprint", after);
+    return () => { window.removeEventListener("beforeprint", before); window.removeEventListener("afterprint", after); };
   }, []);
   function toggle() {
     const next = !dark;

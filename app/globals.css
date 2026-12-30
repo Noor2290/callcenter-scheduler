@@ -610,3 +610,38 @@ html.dark .schedule-table th { background: #172033; border-bottom-color: #2a3649
 .schedule-table td input { padding: 6px 2px; font-size: 0.8rem; }
 .schedule-table th { padding: 6px 4px; }
 .schedule-table tfoot td { padding: 6px 4px; }
+
+/* ═══════════════════════════════════════════════════════════════════
+   v2: الطباعة / حفظ PDF — الجدول بس، A4 عرضي، صفحة وحدة
+   ═══════════════════════════════════════════════════════════════════ */
+.print-only { display: none; }
+@media print {
+  @page { size: A4 landscape; margin: 8mm; }
+  html, body { background: #fff !important; }
+  * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  .no-print { display: none !important; }
+  .print-only { display: block !important; }
+  main { max-width: none !important; padding: 0 !important; }
+  main > div { border: 0 !important; box-shadow: none !important; padding: 0 !important; }
+  .print-title { text-align: center; font-weight: 800; font-size: 14pt; margin-bottom: 3mm; color: #0f172a; }
+  .print-title .print-sub { font-weight: 500; font-size: 8pt; color: #64748b; margin-top: 1mm; }
+  .overflow-x-auto { overflow: visible !important; border: 0 !important; }
+  .min-h-screen { background: #fff !important; min-height: 0 !important; }
+  .schedule-table { width: 100% !important; font-size: 7pt !important; table-layout: fixed; }
+  .schedule-table th, .schedule-table td { min-width: 0 !important; }
+  .schedule-table th:first-child, .schedule-table td:first-child { width: 26mm !important; white-space: nowrap; overflow: hidden; }
+  .schedule-table th:nth-child(2), .schedule-table td:nth-child(2) { width: 8mm !important; }
+  .schedule-table td:nth-child(2) { font-size: 6pt !important; }
+  .schedule-table th { position: static !important; padding: 2px 1px !important; font-size: 6.5pt !important; }
+  .schedule-table th > div:first-child { font-size: 5.5pt !important; }
+  .schedule-table td { padding: 0 !important; }
+  .schedule-table td.shift-cell { padding: 1px !important; }
+  .schedule-table td input { padding: 2px 0 !important; font-size: 7pt !important; }
+  .schedule-table td:first-child { font-size: 7pt !important; padding: 1px 3px !important; position: static !important; }
+  .schedule-table tfoot { display: none !important; }
+  .schedule-table tr { page-break-inside: avoid; }
+  .schedule-table .outline { outline: none !important; }
+  .schedule-table td span.absolute { display: none !important; } /* علامة القفل */
+  .print-legend { display: flex !important; flex-wrap: wrap; gap: 2mm 5mm; justify-content: center; margin-top: 3mm; font-size: 7pt; color: #334155; direction: ltr; }
+  .print-legend b { display: inline-block; min-width: 7mm; text-align: center; border: 1px solid #cbd5e1; border-radius: 2px; margin-right: 1mm; }
+}

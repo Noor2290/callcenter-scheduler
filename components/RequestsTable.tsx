@@ -181,6 +181,13 @@ export default function RequestsTable() {
   }, [items]);
 
   // حذف مجموعة من الطلبات
+  // v2: الطلبات المنتهية تنخفى افتراضياً (تاريخ اليوم بتوقيت الرياض)
+  const [showPast, setShowPast] = useState(false);
+  const todayISO = useMemo(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Riyadh' }), []);
+  const upcomingItems = useMemo(() => groupedItems.filter((g) => g.endDate >= todayISO), [groupedItems, todayISO]);
+  const pastItems = useMemo(() => groupedItems.filter((g) => g.endDate < todayISO).reverse(), [groupedItems, todayISO]);
+  const visibleItems = showPast ? pastItems : upcomingItems;
+
   async function deleteGroup(ids: string[]) {
     startTransition(async () => {
       // حذف جميع الـ IDs
@@ -200,17 +207,26 @@ export default function RequestsTable() {
         <h2 className="text-lg font-semibold mb-4 flex items-center gap-2">
           <span>📋</span>
           <span>الطلبات المسجلة</span>
-          <span className="text-sm font-normal text-slate-500">({groupedItems.length} طلب)</span>
+          <span className="text-sm font-normal text-slate-500">({showPast ? `${pastItems.length} منتهي` : `${upcomingItems.length} حالي وقادم`})</span>
+          {pastItems.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowPast((v) => !v)}
+              className="ms-auto text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+            >
+              {showPast ? '← رجوع للحالية والقادمة' : `عرض المنتهية (${pastItems.length})`}
+            </button>
+          )}
         </h2>
         {loading ? (
           <div className="flex items-center justify-center py-8 text-slate-400">
             <span className="text-2xl mr-2">⏳</span>
             <span>جاري التحميل...</span>
           </div>
-        ) : groupedItems.length === 0 ? (
+        ) : visibleItems.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-300">
             <span className="text-3xl mb-2">📭</span>
-            <span>لا توجد طلبات مسجلة</span>
+            <span>{showPast ? 'لا توجد طلبات منتهية' : 'لا توجد طلبات حالية أو قادمة'}</span>
           </div>
         ) : (
           <div className="overflow-x-auto rounded-xl border border-slate-200 shadow-sm">
@@ -226,7 +242,7 @@ export default function RequestsTable() {
                 </tr>
               </thead>
               <tbody>
-                {groupedItems.map((group, idx) => {
+                {visibleItems.map((group, idx) => {
                   const emp = employees.find((e) => e.id === group.employee_id);
                   const isVacation = group.type === 'Vacation';
                   const isMultiDay = group.daysCount > 1;

@@ -53,11 +53,17 @@ import supabaseServer from "@/app/lib/supabaseServer";
 // ═══════════════════════════════════════════════════════════════════════════
 // SMART SHUFFLE FUNCTION (with seed-based randomization)
 // ═══════════════════════════════════════════════════════════════════════════
+// v2: mulberry32 — مولّد عشوائي قوي (2^32 حالة). القديم كان 233280 حالة بس،
+// وممكن ضغطتين مختلفتين يطلعون نفس التسلسل.
 function seededRandom(seed: number) {
-  let state = seed;
+  // نخلط الـ seed أول عشان الأرقام المتقاربة تعطي تسلسلات مختلفة تماماً
+  let a = (Math.imul(seed ^ (seed >>> 16), 0x45d9f3b) ^ 0x9e3779b9) >>> 0;
   return function() {
-    state = (state * 9301 + 49297) % 233280;
-    return state / 233280;
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
@@ -1252,6 +1258,7 @@ export async function generateSchedule({
   console.log(`\n[6] التحقق من التغطية...`);
   
   let issues = 0;
+  let shortfall = 0; // v2: مجموع النقص (صباح + مساء + لين 11) — يُستخدم لاختيار أفضل جدول
   const coverageByDay: { date: string; morning: number; evening: number }[] = [];
   
   for (const day of allDays) {
@@ -1264,6 +1271,8 @@ export async function generateSchedule({
     coverageByDay.push({ date: dateISO, morning: mCount, evening: eCount });
     
     const rq = reqFor(dateISO);
+    const lateCount = dayRows.filter(r => LATE_SHIFTS.includes(String(r.symbol).toUpperCase())).length;
+    shortfall += Math.max(0, rq.m - mCount) + Math.max(0, rq.e - eCount) + Math.max(0, LATE_MIN - lateCount);
     if (mCount !== rq.m) {
       console.log(`    ⚠️ ${dateISO}: صباح=${mCount}/${rq.m}`);
       issues++;
@@ -1426,6 +1435,7 @@ export async function generateSchedule({
       totalAssignments: rows.length,
       issues,
       lockedCells: lockMap.size,
+      shortfall,
       coverageByDay
     }
   };
