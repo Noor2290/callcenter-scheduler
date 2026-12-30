@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from 'react';
+import { WEEKDAYS_AR, type CoverageByWeekday, type CoverageOverride } from '@/app/lib/coverage';
 
 type Settings = {
   year?: number;
@@ -9,6 +10,8 @@ type Settings = {
   coverageEvening?: number;
   useBetweenShift?: boolean; // default false
   betweenShiftEmployeeId?: string; // optional when enabled
+  coverageByWeekday?: CoverageByWeekday;   // v2
+  coverageOverrides?: CoverageOverride[];  // v2
 };
 
 export default function SettingsForm() {
@@ -31,6 +34,8 @@ export default function SettingsForm() {
           // Prefer new keys, fallback to legacy ones if present
           useBetweenShift: (data.useBetweenShift ?? data.useBetween) ?? false,
           betweenShiftEmployeeId: data.betweenShiftEmployeeId ?? data.betweenEmployeeId ?? undefined,
+          coverageByWeekday: data.coverageByWeekday ?? {},
+          coverageOverrides: data.coverageOverrides ?? [],
         });
       })
       .catch(() => {});
@@ -66,6 +71,8 @@ export default function SettingsForm() {
           coverageEvening: settings.coverageEvening,
           useBetweenShift: settings.useBetweenShift ?? false,
           betweenShiftEmployeeId: settings.useBetweenShift ? (settings.betweenShiftEmployeeId ?? '') : '',
+          coverageByWeekday: settings.coverageByWeekday ?? {},
+          coverageOverrides: settings.coverageOverrides ?? [],
         }),
       });
       const data = await res.json();
@@ -76,6 +83,32 @@ export default function SettingsForm() {
       }
     });
   }
+
+  // v2: إضافة فترة استثنائية
+  const [ov, setOv] = useState<{ start: string; end: string; label: string; m: string; e: string }>({ start: '', end: '', label: '', m: '', e: '' });
+  const [ovErr, setOvErr] = useState<string | null>(null);
+  function setWeekday(dow: number, k: 'm' | 'e', v: string) {
+    setSettings((st) => {
+      const cur = { ...(st.coverageByWeekday ?? {}) };
+      const row = { ...(cur[String(dow)] ?? {}) };
+      if (v === '') delete row[k]; else row[k] = Number(v);
+      if (Object.keys(row).length) cur[String(dow)] = row; else delete cur[String(dow)];
+      return { ...st, coverageByWeekday: cur };
+    });
+  }
+  function addOverride() {
+    setOvErr(null);
+    if (!ov.start) { setOvErr('حددي تاريخ البداية'); return; }
+    if (ov.end && ov.end < ov.start) { setOvErr('تاريخ النهاية لازم يكون بعد البداية'); return; }
+    if (ov.m === '' || ov.e === '') { setOvErr('حددي عدد الصباح والمساء'); return; }
+    const item: CoverageOverride = { start: ov.start, end: ov.end || ov.start, label: ov.label.trim(), m: Number(ov.m), e: Number(ov.e) };
+    setSettings((st) => ({ ...st, coverageOverrides: [...(st.coverageOverrides ?? []), item].sort((a, b) => a.start.localeCompare(b.start)) }));
+    setOv({ start: '', end: '', label: '', m: '', e: '' });
+  }
+  function removeOverride(idx: number) {
+    setSettings((st) => ({ ...st, coverageOverrides: (st.coverageOverrides ?? []).filter((_, i) => i !== idx) }));
+  }
+  const smallInput = 'w-16 border border-slate-300 rounded-md p-1.5 bg-white text-center font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500';
 
   const inputCls = 'w-full border border-slate-300 rounded-lg p-2.5 bg-white text-center font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500 focus:border-teal-500';
   const labelCls = 'block text-sm font-medium text-slate-700 mb-1.5';
@@ -116,20 +149,106 @@ export default function SettingsForm() {
               onChange={(e) => setSettings((s) => ({ ...s, coverageEvening: num(e.target.value) }))} />
           </label>
         </div>
-        <p className="text-xs text-slate-500 mt-2">وفوقها قاعدة ثابتة: 4 موظفات لين الساعة 11 الليل كل يوم.</p>
+        <p className="text-xs text-slate-500 mt-2">هذا الرقم الافتراضي لكل الأيام. وفوقه قاعدة ثابتة: 4 موظفات لين الساعة 11 الليل كل يوم.</p>
+      </div>
+
+      {/* v2: تغطية لكل يوم من أيام الأسبوع */}
+      <div className="max-w-2xl">
+        <div className="text-sm font-bold text-slate-800">تغطية مختلفة حسب اليوم <span className="font-normal text-slate-500">(اختياري)</span></div>
+        <p className="text-xs text-slate-500 mt-1 mb-2">اتركي الخانة فاضية عشان اليوم ياخذ الرقم الافتراضي. النظام يحط الإجازات الأسبوعية في الأيام الأخف.</p>
+        <div className="overflow-x-auto rounded-xl border border-slate-200">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-slate-50 text-slate-600">
+                <th className="p-2 text-right font-semibold">اليوم</th>
+                <th className="p-2 font-semibold">☀️ صباح</th>
+                <th className="p-2 font-semibold">🌙 مساء</th>
+              </tr>
+            </thead>
+            <tbody>
+              {WEEKDAYS_AR.map(({ dow, name }) => {
+                const row = settings.coverageByWeekday?.[String(dow)] ?? {};
+                return (
+                  <tr key={dow} className="border-t border-slate-100">
+                    <td className="p-2 font-medium text-slate-700">{name}</td>
+                    <td className="p-2 text-center">
+                      <input type="number" min={0} dir="ltr" className={smallInput}
+                        value={row.m ?? ''} placeholder={String(settings.coverageMorning ?? '')}
+                        onChange={(e) => setWeekday(dow, 'm', e.target.value)} />
+                    </td>
+                    <td className="p-2 text-center">
+                      <input type="number" min={0} dir="ltr" className={smallInput}
+                        value={row.e ?? ''} placeholder={String(settings.coverageEvening ?? '')}
+                        onChange={(e) => setWeekday(dow, 'e', e.target.value)} />
+                    </td>
+                  </tr>
+                );
+              })}
+              <tr className="border-t border-slate-100 text-slate-400">
+                <td className="p-2">الجمعة</td>
+                <td className="p-2 text-center" colSpan={2}>إجازة للكل</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* v2: فترات استثنائية (عيد، يوم وطني، ضغط متوقع...) */}
+      <div className="max-w-2xl">
+        <div className="text-sm font-bold text-slate-800">أيام وفترات استثنائية <span className="font-normal text-slate-500">(اختياري)</span></div>
+        <p className="text-xs text-slate-500 mt-1 mb-2">مثل العيد أو اليوم الوطني أو يوم فيه ضغط متوقع. رقمها يغلب رقم اليوم العادي.</p>
+        {(settings.coverageOverrides ?? []).length > 0 && (
+          <ul className="mb-3 divide-y divide-slate-100 rounded-xl border border-slate-200">
+            {(settings.coverageOverrides ?? []).map((o, i) => (
+              <li key={`${o.start}-${i}`} className="flex flex-wrap items-center gap-3 p-2.5 text-sm">
+                <span className="font-semibold text-slate-800 min-w-[8rem]">{o.label || 'بدون اسم'}</span>
+                <span dir="ltr" className="text-slate-500 text-xs">{o.start}{o.end !== o.start ? ` → ${o.end}` : ''}</span>
+                <span className="text-slate-700">☀️ {o.m} · 🌙 {o.e}</span>
+                <button type="button" onClick={() => removeOverride(i)} className="ms-auto text-xs px-2.5 py-1 rounded-md border border-slate-200 text-red-600 hover:bg-red-50">حذف</button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex flex-wrap items-end gap-2 rounded-xl border border-dashed border-slate-300 p-3">
+          <label className="text-xs text-slate-600">السبب
+            <input className="block mt-1 w-36 border border-slate-300 rounded-md p-1.5 bg-white" placeholder="مثلاً: العيد"
+              value={ov.label} onChange={(e) => setOv({ ...ov, label: e.target.value })} />
+          </label>
+          <label className="text-xs text-slate-600">من
+            <input type="date" className="block mt-1 border border-slate-300 rounded-md p-1.5 bg-white"
+              value={ov.start} onChange={(e) => setOv({ ...ov, start: e.target.value })} />
+          </label>
+          <label className="text-xs text-slate-600">إلى <span className="text-slate-400">(لو يوم واحد اتركيها)</span>
+            <input type="date" className="block mt-1 border border-slate-300 rounded-md p-1.5 bg-white"
+              value={ov.end} onChange={(e) => setOv({ ...ov, end: e.target.value })} />
+          </label>
+          <label className="text-xs text-slate-600">☀️ صباح
+            <input type="number" min={0} dir="ltr" className={`block mt-1 ${smallInput}`}
+              value={ov.m} onChange={(e) => setOv({ ...ov, m: e.target.value })} />
+          </label>
+          <label className="text-xs text-slate-600">🌙 مساء
+            <input type="number" min={0} dir="ltr" className={`block mt-1 ${smallInput}`}
+              value={ov.e} onChange={(e) => setOv({ ...ov, e: e.target.value })} />
+          </label>
+          <button type="button" onClick={addOverride} className="h-9 px-4 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-sm font-medium">+ إضافة</button>
+          {ovErr && <span className="basis-full text-xs text-red-600">{ovErr}</span>}
+        </div>
+        <p className="text-xs text-slate-500 mt-2">بعد الإضافة أو الحذف اضغطي "حفظ الإعدادات" تحت.</p>
       </div>
 
       {(() => {
         // تحذير: هل التغطية المطلوبة ممكنة مع عدد الموظفات؟
         // كل موظفة تشتغل 5 أيام من 6 (سبت-خميس)، وموظفة "البين" ما تنحسب في صباح/مساء
-        const requested = (settings.coverageMorning ?? 0) + (settings.coverageEvening ?? 0);
+        const wk = settings.coverageByWeekday ?? {};
+        const perDay = WEEKDAYS_AR.map(({ dow }) => (wk[String(dow)]?.m ?? settings.coverageMorning ?? 0) + (wk[String(dow)]?.e ?? settings.coverageEvening ?? 0));
+        const requested = Math.round(perDay.reduce((a, b) => a + b, 0) / perDay.length);
         const pool = employees.length - (settings.useBetweenShift && settings.betweenShiftEmployeeId ? 1 : 0);
         if (!requested || pool <= 0) return null;
         const maxPerDay = Math.floor((pool * 5) / 6);
         if (requested <= maxPerDay) return null;
         return (
           <div className="text-sm rounded-lg border border-amber-300 bg-amber-50 text-amber-900 p-3 leading-6 max-w-2xl">
-            ⚠️ التغطية المطلوبة ({requested} يومياً) أكبر من المتاح.
+            ⚠️ التغطية المطلوبة (متوسط {requested} يومياً) أكبر من المتاح.
             عندك {pool} موظفة في الصباح والمساء، وكل وحدة تاخذ إجازة أسبوعية،
             فأقصى تغطية ممكنة تقريباً <b>{maxPerDay}</b> يومياً (قبل الإجازات السنوية).
             الجدول بيطلع فيه نقص في أغلب الأيام.

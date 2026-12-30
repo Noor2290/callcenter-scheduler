@@ -46,6 +46,7 @@ import {
   parseISO
 } from "date-fns";
 import { snapshotMonth } from "./backups";
+import { requiredFor, sanitizeWeekday, sanitizeOverrides, WEEKDAYS_AR } from "./coverage";
 
 import supabaseServer from "@/app/lib/supabaseServer";
 
@@ -99,7 +100,7 @@ const MARWA_NAME = "Marwa Alrehaili"; // اسم مروة للبحث
 // إذا الأساسيات ما يكفون، نحوّل موظفات تمهير من E2 (14-22) إلى E4
 const LATE_SHIFTS = ["EA1", "E4"];
 const LATE_MIN = 4;
-const MAX_OFF_PER_DAY = 2;
+// (v2: MAX_OFF_PER_DAY اتشال — الإجازات تتوزع حسب الزيادة في كل يوم)
 
 // 🔒 HARD RULES - قواعد ثابتة غير قابلة للتغيير
 const HARD_RULES = {
@@ -277,6 +278,28 @@ export async function generateSchedule({
   console.log(`    - تغطية المساء: ${settings.coverageEvening}`);
   console.log(`    - Between Shift: ${settings.useBetweenShift ? 'ON' : 'OFF'}`);
 
+  // ═══════════════════════════════════════════════════════════════════
+  // v2: التغطية المطلوبة لكل يوم (فترة استثنائية ← يوم الأسبوع ← الافتراضي)
+  // ═══════════════════════════════════════════════════════════════════
+  const coverageByWeekday = sanitizeWeekday(settingsMap['coverageByWeekday']);
+  const coverageOverrides = sanitizeOverrides(settingsMap['coverageOverrides']);
+  const hasWeekday = Object.keys(coverageByWeekday).length > 0;
+  // إذا الافتراضي فاضي بس أيام الأسبوع محددة، نستخدم متوسطها كافتراضي
+  if (hasWeekday && (!settings.coverageMorning || !settings.coverageEvening)) {
+    const rows = WEEKDAYS_AR.map(w => coverageByWeekday[String(w.dow)]).filter(Boolean) as { m?: number; e?: number }[];
+    const avg = (k: 'm' | 'e') => {
+      const vals = rows.map(r => r[k]).filter((x): x is number => typeof x === 'number');
+      return vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 0;
+    };
+    if (!settings.coverageMorning) settings.coverageMorning = avg('m');
+    if (!settings.coverageEvening) settings.coverageEvening = avg('e');
+  }
+  const reqFor = (dateISO: string) =>
+    requiredFor(dateISO, { m: settings.coverageMorning, e: settings.coverageEvening }, coverageByWeekday, coverageOverrides);
+  if (hasWeekday || coverageOverrides.length) {
+    console.log(`    - تغطية حسب اليوم: ${hasWeekday ? 'مفعّلة' : '-'} · فترات استثنائية: ${coverageOverrides.length}`);
+  }
+
   // التحقق من الإعدادات
   if (settings.coverageMorning === 0 || settings.coverageEvening === 0) {
     throw new Error("يجب تحديد قيم التغطية في صفحة الإعدادات");
@@ -294,12 +317,21 @@ export async function generateSchedule({
   const fixedMorningCount = fixedInMonth.filter(s => s.shift_type === 'Morning').length;
   const fixedEveningCount = fixedInMonth.filter(s => s.shift_type === 'Evening').length;
   
-  if (fixedMorningCount > settings.coverageMorning) {
-    throw new Error(`عدد الموظفين الثابتين في الشفت الصباحي (${fixedMorningCount}) يتجاوز التغطية المطلوبة (${settings.coverageMorning})`);
+  // نقارن بأعلى تغطية مطلوبة في الشهر (لأنها صارت تختلف من يوم ليوم)
+  let maxReqM = 0, maxReqE = 0;
+  for (let d = 1; d <= new Date(year, month, 0).getDate(); d++) {
+    const iso = format(new Date(year, month - 1, d), "yyyy-MM-dd");
+    if (getDay(parseISO(iso)) === 5) continue;
+    const r = reqFor(iso);
+    maxReqM = Math.max(maxReqM, r.m);
+    maxReqE = Math.max(maxReqE, r.e);
+  }
+  if (fixedMorningCount > maxReqM) {
+    throw new Error(`عدد الموظفين الثابتين في الشفت الصباحي (${fixedMorningCount}) يتجاوز التغطية المطلوبة (${maxReqM})`);
   }
   
-  if (fixedEveningCount > settings.coverageEvening) {
-    throw new Error(`عدد الموظفين الثابتين في الشفت المسائي (${fixedEveningCount}) يتجاوز التغطية المطلوبة (${settings.coverageEvening})`);
+  if (fixedEveningCount > maxReqE) {
+    throw new Error(`عدد الموظفين الثابتين في الشفت المسائي (${fixedEveningCount}) يتجاوز التغطية المطلوبة (${maxReqE})`);
   }
   
   console.log(`[1] التحقق من الشفتات الثابتة:`);
@@ -736,8 +768,12 @@ export async function generateSchedule({
     for (const st of activeFixedShifts.values()) {
       if (st === "Morning") fixedM++; else fixedE++;
     }
-    const needM = Math.max(0, settings.coverageMorning - fixedM);
-    const needE = Math.max(0, settings.coverageEvening - (tooqEmployee ? 1 : 0) - fixedE);
+    // متوسط المطلوب في أيام دوام هذا الأسبوع (يختلف حسب اليوم والفترات الاستثنائية)
+    const wkDays = weekDays.filter(d => getDay(d) !== 5).map(d => reqFor(format(d, "yyyy-MM-dd")));
+    const avgM = wkDays.length ? wkDays.reduce((a, r) => a + r.m, 0) / wkDays.length : settings.coverageMorning;
+    const avgE = wkDays.length ? wkDays.reduce((a, r) => a + r.e, 0) / wkDays.length : settings.coverageEvening;
+    const needM = Math.max(0, avgM - fixedM);
+    const needE = Math.max(0, avgE - (tooqEmployee ? 1 : 0) - fixedE);
     const nRot = morningList.length + eveningList.length;
     // إذا التغطية مو محددة في الإعدادات، نقسم بالنص بدل ما يروح الكل مساء
     const morningTarget = needM + needE > 0 ? Math.round(nRot * needM / (needM + needE)) : Math.floor(nRot / 2);
@@ -902,6 +938,19 @@ export async function generateSchedule({
 
     // اختيار أنسب يوم: أقل يوم فيه إجازات، ويفضّل يوم ما فيه إجازات من نفس شفتها
     // (عشان النقص يتوزع على الأيام والشفتين بدل ما يتركز)
+    // v2: كم موظفة "زايدة" في هذا الشفت هذا اليوم = (المتاحات - الإجازات - المطلوب)
+    // الإجازة الأسبوعية تروح لليوم اللي فيه أكثر زيادة (الأيام الخفيفة مثل الخميس)
+    const slackOf = (iso: string, shift: string) => {
+      if (shift !== "Morning" && shift !== "Evening") return 0;
+      let avail = 0;
+      for (const [eid, st] of shiftMapThisWeek) {
+        if (st === shift && !isOnVacation(eid, iso)) avail++;
+      }
+      const offs = dayShiftOff.get(`${iso}_${shift}`) || 0;
+      const r = reqFor(iso);
+      return avail - offs - (shift === "Morning" ? r.m : r.e);
+    };
+
     const pickDay = (empId: string): string | null => {
       const shift = shiftMapThisWeek.get(empId) ?? "Other";
       const candidates = offDaysForOthers
@@ -909,9 +958,8 @@ export async function generateSchedule({
         .filter(iso => !isLockedWork(empId, iso));
       if (candidates.length === 0) return null;
       candidates.sort((x, y) => {
-        const ox = (dayOffCount.get(x) || 0) >= MAX_OFF_PER_DAY ? 1 : 0;
-        const oy = (dayOffCount.get(y) || 0) >= MAX_OFF_PER_DAY ? 1 : 0;
-        if (ox !== oy) return ox - oy;
+        const kx = slackOf(x, shift), ky = slackOf(y, shift);
+        if (kx !== ky) return ky - kx; // الأكثر زيادة أول
         const sx = dayShiftOff.get(`${x}_${shift}`) || 0;
         const sy = dayShiftOff.get(`${y}_${shift}`) || 0;
         if (sx !== sy) return sx - sy;
@@ -970,9 +1018,15 @@ export async function generateSchedule({
       }
     }
 
+    // 🐛 v2: آخر أسبوع ناقص (الشهر ينتهي وسط الأسبوع وباقي أقل من 3 أيام)
+    // قبل: كل الموظفات ياخذون إجازتهم في نفس اليوم/اليومين (مثلاً 14 إجازة يوم الأحد 31)
+    // الحين: تتأجل للشهر الجاي، اللي يكمّل نفس الأسبوع ويشوف إنها ما أخذتها
+    const isLastWeek = weekIndex === weeks[weeks.length - 1];
+    const deferToNextMonth = isLastWeek && hasSharedWeekAtEnd && offDaysForOthers.length < 3;
+
     // 3) الباقي: كل موظفة تاخذ إجازة أسبوعية (مضمونة)
     let noDay = 0;
-    for (const emp of shuffledEmps) {
+    for (const emp of (deferToNextMonth ? [] : shuffledEmps)) {
       const empId = String(emp.id);
       if (!needsOff(empId)) continue;
       const iso = pickDay(empId);
@@ -1209,12 +1263,13 @@ export async function generateSchedule({
     const eCount = dayRows.filter(r => classifySymbol(r.symbol) === "Evening").length;
     coverageByDay.push({ date: dateISO, morning: mCount, evening: eCount });
     
-    if (mCount !== settings.coverageMorning) {
-      console.log(`    ⚠️ ${dateISO}: صباح=${mCount}/${settings.coverageMorning}`);
+    const rq = reqFor(dateISO);
+    if (mCount !== rq.m) {
+      console.log(`    ⚠️ ${dateISO}: صباح=${mCount}/${rq.m}`);
       issues++;
     }
-    if (eCount !== settings.coverageEvening) {
-      console.log(`    ⚠️ ${dateISO}: مساء=${eCount}/${settings.coverageEvening}`);
+    if (eCount !== rq.e) {
+      console.log(`    ⚠️ ${dateISO}: مساء=${eCount}/${rq.e}`);
       issues++;
     }
   }

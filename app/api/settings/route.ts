@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseServer from '@/app/lib/supabaseServer';
+import { sanitizeWeekday, sanitizeOverrides } from '@/app/lib/coverage';
 
 // Persist settings as key/value text rows in `settings` table.
 // Known keys (new): year, month, coverageMorning, coverageEvening, useBetweenShift, betweenShiftEmployeeId, saturdayOffEmployeeId
@@ -22,6 +23,9 @@ function normalizeOut(map: Record<string, string>) {
     useBetweenShift,
     betweenShiftEmployeeId,
     saturdayOffEmployeeId: map.saturdayOffEmployeeId || undefined,
+    // v2: تغطية لكل يوم + فترات استثنائية
+    coverageByWeekday: sanitizeWeekday(map.coverageByWeekday),
+    coverageOverrides: sanitizeOverrides(map.coverageOverrides),
   };
 }
 
@@ -52,6 +56,10 @@ export async function POST(req: NextRequest) {
         entries.push([k, String(v)]);
       }
     }
+    // v2: تغطية لكل يوم + فترات استثنائية (JSON، والفاضي مسموح عشان تنمسح)
+    if ('coverageByWeekday' in body) entries.push(['coverageByWeekday', JSON.stringify(sanitizeWeekday(body.coverageByWeekday))]);
+    if ('coverageOverrides' in body) entries.push(['coverageOverrides', JSON.stringify(sanitizeOverrides(body.coverageOverrides))]);
+
     // Also accept legacy keys if provided (for older clients)
     const legacyKeys = ['useBetween','betweenEmployeeId'] as const;
     for (const k of legacyKeys) {

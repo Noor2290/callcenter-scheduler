@@ -429,6 +429,7 @@ select:focus {
 :root {
   --friday-cell: #d1d5db;
   --friday-head: #475569;
+  --override-head: #7c5a12;
   --short-cell: #fee2e2;
   --tfoot-bg: #f1f5f9;
   --grid-line: #e2e8f0;
@@ -469,6 +470,7 @@ html.dark {
 
   --friday-cell: #151d2c;
   --friday-head: #0d1422;
+  --override-head: #3d2e0c;
   --short-cell: color-mix(in srgb, #ef4444 20%, #172033);
   --tfoot-bg: #172033;
   --grid-line: #334155;

@@ -58,6 +58,8 @@ function classifySymbol(symbol: string): 'M' | 'E' | 'B' | null {
   return null;
 }
 
+import { requiredFor, findOverride, type CoverageByWeekday, type CoverageOverride } from '@/app/lib/coverage';
+
 type EditLog = Record<string, { from: string; to: string }>; // "empId|date" → {from, to}
 const DAY_NAMES_AR = ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
 function formatBackupTime(iso: string) {
@@ -72,7 +74,7 @@ const ymOf = (y: number, m: number) => `${y}-${String(m).padStart(2, '0')}`;
 
 export default function ScheduleGrid() {
   const [settings, setSettings] = useState<{ year?: number; month?: number }>({});
-  const [coverage, setCoverage] = useState<{ morning?: number; evening?: number }>({});
+  const [coverage, setCoverage] = useState<{ morning?: number; evening?: number; byWeekday?: CoverageByWeekday; overrides?: CoverageOverride[] }>({});
   // 🔒 v2: الخلايا المقفلة + سجل التعديلات اليدوية
   const [locks, setLocks] = useState<Set<string>>(new Set());
   const [editLog, setEditLog] = useState<EditLog>({});
@@ -100,7 +102,7 @@ export default function ScheduleGrid() {
   useEffect(() => {
     fetch('/api/settings').then((r) => r.json()).then((s) => {
       setSettings({ year: s.year, month: s.month });
-      setCoverage({ morning: s.coverageMorning, evening: s.coverageEvening });
+      setCoverage({ morning: s.coverageMorning, evening: s.coverageEvening, byWeekday: s.coverageByWeekday, overrides: s.coverageOverrides });
     });
   }, []);
   
@@ -749,6 +751,9 @@ export default function ScheduleGrid() {
 
   const reqM = coverage.morning ?? data?.debug?.coverageMorning ?? 0;
   const reqE = coverage.evening ?? data?.debug?.coverageEvening ?? 0;
+  // v2: المطلوب لكل يوم (فترة استثنائية ← يوم الأسبوع ← الافتراضي)
+  const reqFor = (iso: string) => requiredFor(iso, { m: reqM, e: reqE }, coverage.byWeekday, coverage.overrides);
+  const perDayCoverage = Object.keys(coverage.byWeekday ?? {}).length > 0 || (coverage.overrides ?? []).length > 0;
 
   const headerDays = useMemo(() => {
     if (!settings.year || !settings.month) return [] as string[];
@@ -786,7 +791,8 @@ export default function ScheduleGrid() {
             let shortDays = 0;
             for (const [iso, c] of Object.entries(coverageRow)) {
               if (new Date(iso + 'T12:00:00').getDay() === 5) continue;
-              if (c.m < reqM || c.e < reqE || c.l < LATE_MIN) shortDays++;
+              const rq = reqFor(iso);
+              if (c.m < rq.m || c.e < rq.e || c.l < LATE_MIN) shortDays++;
             }
             return (
               <>
@@ -1169,10 +1175,12 @@ export default function ScheduleGrid() {
                 <th className="p-3 text-center font-semibold bg-slate-800 sticky top-0 z-20">الرقم</th>
                 {headerDays.map((d) => {
                   const dow = new Date(data.month.year, data.month.month - 1, Number(d)).getDay();
+                  const ov = findOverride(toISO(data.month.year, data.month.month, Number(d)), coverage.overrides);
                   return (
-                    <th key={d} className="p-1.5 text-center font-medium" style={{ minWidth: 40, backgroundColor: dow === 5 ? 'var(--friday-head)' : undefined }}>
+                    <th key={d} className="p-1.5 text-center font-medium relative" title={ov ? `${ov.label || 'استثناء'}: ☀️ ${ov.m} · 🌙 ${ov.e}` : undefined} style={{ minWidth: 40, backgroundColor: dow === 5 ? 'var(--friday-head)' : ov ? 'var(--override-head)' : undefined }}>
                       <div className="text-[10px] font-normal opacity-70 leading-tight">{DAY_NAMES_AR[dow]}</div>
                       <div className="leading-tight">{d}</div>
+                      {ov && <span className="absolute top-0.5 left-0.5 w-1.5 h-1.5 rounded-full bg-amber-400" />}
                     </th>
                   );
                 })}
@@ -1234,15 +1242,19 @@ export default function ScheduleGrid() {
                 {([['M', '☀️ صباح', reqM], ['E', '🌙 مساء', reqE], ['L', '🌃 لين 11', LATE_MIN], ['B', '🕛 بين', 0]] as const).map(([kind, label, req]) => (
                   <tr key={kind}>
                     <td className="p-2 whitespace-nowrap text-left font-bold text-slate-700 sticky right-0 bg-slate-100 z-10">{label}</td>
-                    <td className="p-2 text-center text-slate-500 text-xs font-semibold">{req || '-'}</td>
+                    <td className="p-2 text-center text-slate-500 text-xs font-semibold" title={perDayCoverage && (kind === 'M' || kind === 'E') ? 'المطلوب يختلف حسب اليوم (مرري على الرقم تشوفين المطلوب)' : undefined}>
+                      {perDayCoverage && (kind === 'M' || kind === 'E') ? '↓' : (req || '-')}
+                    </td>
                     {headerDays.map((dStr) => {
                       const iso = toISO(data.month.year, data.month.month, Number(dStr));
                       const isFri = new Date(data.month.year, data.month.month - 1, Number(dStr)).getDay() === 5;
                       const c = coverageRow[iso] || { m: 0, e: 0, b: 0, l: 0 };
                       const n = kind === 'M' ? c.m : kind === 'E' ? c.e : kind === 'L' ? c.l : c.b;
-                      const short = !isFri && req > 0 && n < req;
+                      const rq = reqFor(iso);
+                      const need = kind === 'M' ? rq.m : kind === 'E' ? rq.e : req;
+                      const short = !isFri && need > 0 && n < need;
                       return (
-                        <td key={dStr} style={short ? { backgroundColor: 'var(--short-cell)' } : undefined} className={`p-2 text-center text-xs font-bold ${isFri ? 'text-slate-300' : short ? 'text-red-700' : kind === 'B' ? 'text-orange-700' : 'text-green-700'}`}>
+                        <td key={dStr} title={!isFri && need > 0 ? `المطلوب ${need}${rq.label ? ` (${rq.label})` : ''}` : undefined} style={short ? { backgroundColor: 'var(--short-cell)' } : undefined} className={`p-2 text-center text-xs font-bold ${isFri ? 'text-slate-300' : short ? 'text-red-700' : kind === 'B' ? 'text-orange-700' : 'text-green-700'}`}>
                           {isFri ? '-' : n}
                         </td>
                       );
