@@ -10,6 +10,9 @@
  */
 
 export type DayCoverage = { m: number; e: number };
+
+/** شفتات البين اللي تنحسب ضمن عدد المساء (حسب طريقة المسؤولة في ملفها) */
+export const BETWEEN_COUNTS_AS_EVENING = ['B', 'B1'];
 /** المفتاح: رقم اليوم في JavaScript (0=الأحد ... 6=السبت) */
 export type CoverageByWeekday = Partial<Record<string, Partial<DayCoverage>>>;
 export type CoverageOverride = {

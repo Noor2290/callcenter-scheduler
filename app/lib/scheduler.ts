@@ -46,7 +46,7 @@ import {
   parseISO
 } from "date-fns";
 import { snapshotMonth } from "./backups";
-import { requiredFor, sanitizeWeekday, sanitizeOverrides, WEEKDAYS_AR } from "./coverage";
+import { requiredFor, sanitizeWeekday, sanitizeOverrides, WEEKDAYS_AR, BETWEEN_COUNTS_AS_EVENING } from "./coverage";
 
 import supabaseServer from "@/app/lib/supabaseServer";
 
@@ -786,7 +786,8 @@ export async function generateSchedule({
     const avgM = wkDays.length ? wkDays.reduce((a, r) => a + r.m, 0) / wkDays.length : settings.coverageMorning;
     const avgE = wkDays.length ? wkDays.reduce((a, r) => a + r.e, 0) / wkDays.length : settings.coverageEvening;
     const needM = Math.max(0, avgM - fixedM);
-    const needE = Math.max(0, avgE - (tooqEmployee ? 1 : 0) - fixedE);
+    // v2: موظفات البين ينحسبن ضمن المساء
+    const needE = Math.max(0, avgE - (tooqEmployee ? 1 : 0) - fixedE - betweenEmployees.length);
     const nRot = morningList.length + eveningList.length;
     // إذا التغطية مو محددة في الإعدادات، نقسم بالنص بدل ما يروح الكل مساء
     const morningTarget = needM + needE > 0 ? Math.round(nRot * needM / (needM + needE)) : Math.floor(nRot / 2);
@@ -805,6 +806,24 @@ export async function generateSchedule({
       eveningList.sort((x, y) => weeksIn(y.empId, "Evening") - weeksIn(x.empId, "Evening"));
       const toMove = eveningList.splice(0, morningTarget - morningList.length);
       morningList = morningList.concat(toMove.map(c => ({ empId: c.empId, nextShift: "Morning" as ShiftType })));
+    }
+
+    // v2: لازم يكون في المساء عدد كافي يقدر يكون لين 11 (غير الدوام الجزئي)
+    // 4 + 1 احتياط عشان الإجازة الأسبوعية — وإلا قاعدة "4 لين 11" تنكسر
+    const isPT = (id: string) => allEmployees.find(e => String(e.id) === id)?.employment_type === "PartTime";
+    let fixedLateE = 0;
+    for (const [fid, st] of activeFixedShifts) if (st === "Evening" && !isPT(fid)) fixedLateE++;
+    const lateCapable = () => eveningList.filter(c => !isPT(c.empId)).length + (tooqEmployee ? 1 : 0) + fixedLateE;
+    const LATE_TARGET = LATE_MIN + 1;
+    if (lateCapable() < LATE_TARGET) {
+      const movable = morningList
+        .filter(c => !isPT(c.empId))
+        .sort((x, y) => weeksIn(y.empId, "Morning") - weeksIn(x.empId, "Morning"));
+      for (const c of movable) {
+        if (lateCapable() >= LATE_TARGET) break;
+        morningList = morningList.filter(m => m.empId !== c.empId);
+        eveningList.push({ empId: c.empId, nextShift: "Evening" as ShiftType });
+      }
     }
   }
 
@@ -954,7 +973,9 @@ export async function generateSchedule({
     // (عشان النقص يتوزع على الأيام والشفتين بدل ما يتركز)
     // v2: كم موظفة "زايدة" في هذا الشفت هذا اليوم = (المتاحات - الإجازات - المطلوب)
     // الإجازة الأسبوعية تروح لليوم اللي فيه أكثر زيادة (الأيام الخفيفة مثل الخميس)
-    const slackOf = (iso: string, shift: string) => {
+    const slackOf = (iso: string, rawShift: string) => {
+      // البين ينحسب ضمن المساء (بس ما يكون لين 11)
+      const shift = rawShift === "Other" && betweenEmployees.length ? "Evening" : rawShift;
       if (shift !== "Morning" && shift !== "Evening") return { slack: 0, late: 99 };
       let avail = 0;
       let lateAvail = 0; // اللي يقدرون يكونون لين 11 (المساء غير الدوام الجزئي)
@@ -962,6 +983,12 @@ export async function generateSchedule({
         if (st === shift && !isOnVacation(eid, iso) && offMap.get(eid) !== iso) {
           avail++;
           if (shift === "Evening" && !partTimeIds.has(eid)) lateAvail++;
+        }
+      }
+      if (shift === "Evening") {
+        for (const b of betweenEmployees) {
+          const bid = String(b.id);
+          if (!isOnVacation(bid, iso) && offMap.get(bid) !== iso) avail++;
         }
       }
       const r = reqFor(iso);
@@ -977,7 +1004,9 @@ export async function generateSchedule({
       candidates.sort((x, y) => {
         const kx = slackOf(x, shift), ky = slackOf(y, shift);
         // v2: أولاً نحمي قاعدة "4 لين 11" (أهم من عدد المساء الكلي)
-        const lx = Math.min(0, kx.late), ly = Math.min(0, ky.late);
+        // نحسب الوضع بعد إجازتها هي (إذا هي من اللي يكونون لين 11 تنقص وحدة)
+        const selfLate = shift === "Evening" && !partTimeIds.has(empId) ? 1 : 0;
+        const lx = Math.min(0, kx.late - selfLate), ly = Math.min(0, ky.late - selfLate);
         if (lx !== ly) return ly - lx;
         if (kx.slack !== ky.slack) return ky.slack - kx.slack; // الأكثر زيادة أول
         const sx = dayShiftOff.get(`${x}_${shift}`) || 0;
@@ -1293,7 +1322,7 @@ export async function generateSchedule({
     
     const dayRows = rows.filter(r => r.date === dateISO);
     const mCount = dayRows.filter(r => classifySymbol(r.symbol) === "Morning").length;
-    const eCount = dayRows.filter(r => classifySymbol(r.symbol) === "Evening").length;
+    const eCount = dayRows.filter(r => classifySymbol(r.symbol) === "Evening" || BETWEEN_COUNTS_AS_EVENING.includes(String(r.symbol).toUpperCase())).length;
     coverageByDay.push({ date: dateISO, morning: mCount, evening: eCount });
     
     const rq = reqFor(dateISO);

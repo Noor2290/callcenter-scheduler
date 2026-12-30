@@ -246,7 +246,7 @@ export default function SettingsForm() {
         const wk = settings.coverageByWeekday ?? {};
         const perDay = WEEKDAYS_AR.map(({ dow }) => (wk[String(dow)]?.m ?? settings.coverageMorning ?? 0) + (wk[String(dow)]?.e ?? settings.coverageEvening ?? 0));
         const requested = Math.round(perDay.reduce((a, b) => a + b, 0) / perDay.length);
-        const pool = employees.length - (settings.useBetweenShift ? (settings.betweenShiftEmployeeIds ?? []).length : 0);
+        const pool = employees.length; // البين ينحسب ضمن المساء
         if (!requested || pool <= 0) return null;
         const maxPerDay = Math.floor((pool * 5) / 6);
         if (requested <= maxPerDay) return null;

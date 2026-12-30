@@ -58,7 +58,7 @@ function classifySymbol(symbol: string): 'M' | 'E' | 'B' | null {
   return null;
 }
 
-import { requiredFor, findOverride, type CoverageByWeekday, type CoverageOverride } from '@/app/lib/coverage';
+import { requiredFor, findOverride, BETWEEN_COUNTS_AS_EVENING, type CoverageByWeekday, type CoverageOverride } from '@/app/lib/coverage';
 
 type EditLog = Record<string, { from: string; to: string }>; // "empId|date" → {from, to}
 const DAY_NAMES_AR = ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
@@ -766,7 +766,11 @@ export default function ScheduleGrid() {
         if (LATE_SHIFTS.includes(String(sym).toUpperCase())) out[iso].l++;
         if (c === 'M') out[iso].m++;
         else if (c === 'E') out[iso].e++;
-        else if (c === 'B') out[iso].b++;
+        else if (c === 'B') {
+          out[iso].b++;
+          // البين (B, B1) ينحسب ضمن عدد المساء
+          if (BETWEEN_COUNTS_AS_EVENING.includes(String(sym).toUpperCase())) out[iso].e++;
+        }
       }
     }
     return out;
@@ -1282,7 +1286,7 @@ export default function ScheduleGrid() {
             </tbody>
             {(reqM > 0 || reqE > 0) && (
               <tfoot>
-                {([['M', '☀️ صباح', reqM], ['E', '🌙 مساء', reqE], ['L', '🌃 لين 11', LATE_MIN], ['B', '🕛 بين', 0]] as const).map(([kind, label, req]) => (
+                {([['M', '☀️ صباح', reqM], ['E', '🌙 مساء + بين', reqE], ['L', '🌃 لين 11', LATE_MIN], ['B', '🕛 منها بين', 0]] as const).map(([kind, label, req]) => (
                   <tr key={kind}>
                     <td className="p-2 whitespace-nowrap text-left font-bold text-slate-700 sticky right-0 bg-slate-100 z-10">{label}</td>
                     <td className="p-2 text-center text-slate-500 text-xs font-semibold" title={perDayCoverage && (kind === 'M' || kind === 'E') ? 'المطلوب يختلف حسب اليوم (مرري على الرقم تشوفين المطلوب)' : undefined}>
