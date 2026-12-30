@@ -15,6 +15,10 @@ function rowsToObject(rows: { key: string; value: string | null }[]) {
 function normalizeOut(map: Record<string, string>) {
   const useBetweenShift = (map.useBetweenShift ?? map.useBetween) ? ((map.useBetweenShift ?? map.useBetween) === 'true') : false;
   const betweenShiftEmployeeId = (map.betweenShiftEmployeeId ?? map.betweenEmployeeId) || undefined;
+  // v2: أكثر من موظفة بين (والقديم = أول وحدة، للتوافق)
+  let betweenShiftEmployeeIds: string[] = [];
+  try { const arr = JSON.parse(map.betweenShiftEmployeeIds || '[]'); if (Array.isArray(arr)) betweenShiftEmployeeIds = arr.map(String).filter(Boolean); } catch {}
+  if (betweenShiftEmployeeIds.length === 0 && betweenShiftEmployeeId) betweenShiftEmployeeIds = [betweenShiftEmployeeId];
   return {
     year: map.year ? Number(map.year) : undefined,
     month: map.month ? Number(map.month) : undefined,
@@ -22,6 +26,7 @@ function normalizeOut(map: Record<string, string>) {
     coverageEvening: map.coverageEvening ? Number(map.coverageEvening) : undefined,
     useBetweenShift,
     betweenShiftEmployeeId,
+    betweenShiftEmployeeIds,
     saturdayOffEmployeeId: map.saturdayOffEmployeeId || undefined,
     // v2: تغطية لكل يوم + فترات استثنائية
     coverageByWeekday: sanitizeWeekday(map.coverageByWeekday),
@@ -56,6 +61,13 @@ export async function POST(req: NextRequest) {
         entries.push([k, String(v)]);
       }
     }
+    // v2: أكثر من موظفة بين — ونحدّث القديم بأول وحدة (للتوافق مع النسخ القديمة)
+    if (Array.isArray(body.betweenShiftEmployeeIds)) {
+      const ids = [...new Set(body.betweenShiftEmployeeIds.map(String).filter(Boolean))];
+      entries.push(['betweenShiftEmployeeIds', JSON.stringify(ids)]);
+      if (ids[0]) entries.push(['betweenShiftEmployeeId', ids[0] as string]);
+    }
+
     // v2: تغطية لكل يوم + فترات استثنائية (JSON، والفاضي مسموح عشان تنمسح)
     if ('coverageByWeekday' in body) entries.push(['coverageByWeekday', JSON.stringify(sanitizeWeekday(body.coverageByWeekday))]);
     if ('coverageOverrides' in body) entries.push(['coverageOverrides', JSON.stringify(sanitizeOverrides(body.coverageOverrides))]);

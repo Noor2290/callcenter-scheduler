@@ -10,6 +10,7 @@ type Settings = {
   coverageEvening?: number;
   useBetweenShift?: boolean; // default false
   betweenShiftEmployeeId?: string; // optional when enabled
+  betweenShiftEmployeeIds?: string[]; // v2: أكثر من موظفة بين
   coverageByWeekday?: CoverageByWeekday;   // v2
   coverageOverrides?: CoverageOverride[];  // v2
 };
@@ -34,6 +35,9 @@ export default function SettingsForm() {
           // Prefer new keys, fallback to legacy ones if present
           useBetweenShift: (data.useBetweenShift ?? data.useBetween) ?? false,
           betweenShiftEmployeeId: data.betweenShiftEmployeeId ?? data.betweenEmployeeId ?? undefined,
+          betweenShiftEmployeeIds: Array.isArray(data.betweenShiftEmployeeIds) && data.betweenShiftEmployeeIds.length
+            ? data.betweenShiftEmployeeIds
+            : (data.betweenShiftEmployeeId ? [data.betweenShiftEmployeeId] : []),
           coverageByWeekday: data.coverageByWeekday ?? {},
           coverageOverrides: data.coverageOverrides ?? [],
         });
@@ -56,7 +60,7 @@ export default function SettingsForm() {
   function onSave(e: React.FormEvent) {
     e.preventDefault();
     setStatus(null);
-    if ((settings.useBetweenShift ?? false) && !settings.betweenShiftEmployeeId) {
+    if ((settings.useBetweenShift ?? false) && !(settings.betweenShiftEmployeeIds ?? []).length) {
       setStatus('اختاري موظفة البين');
       return;
     }
@@ -70,7 +74,7 @@ export default function SettingsForm() {
           coverageMorning: settings.coverageMorning,
           coverageEvening: settings.coverageEvening,
           useBetweenShift: settings.useBetweenShift ?? false,
-          betweenShiftEmployeeId: settings.useBetweenShift ? (settings.betweenShiftEmployeeId ?? '') : '',
+          betweenShiftEmployeeIds: settings.useBetweenShift ? (settings.betweenShiftEmployeeIds ?? []) : [],
           coverageByWeekday: settings.coverageByWeekday ?? {},
           coverageOverrides: settings.coverageOverrides ?? [],
         }),
@@ -242,7 +246,7 @@ export default function SettingsForm() {
         const wk = settings.coverageByWeekday ?? {};
         const perDay = WEEKDAYS_AR.map(({ dow }) => (wk[String(dow)]?.m ?? settings.coverageMorning ?? 0) + (wk[String(dow)]?.e ?? settings.coverageEvening ?? 0));
         const requested = Math.round(perDay.reduce((a, b) => a + b, 0) / perDay.length);
-        const pool = employees.length - (settings.useBetweenShift && settings.betweenShiftEmployeeId ? 1 : 0);
+        const pool = employees.length - (settings.useBetweenShift ? (settings.betweenShiftEmployeeIds ?? []).length : 0);
         if (!requested || pool <= 0) return null;
         const maxPerDay = Math.floor((pool * 5) / 6);
         if (requested <= maxPerDay) return null;
@@ -263,35 +267,66 @@ export default function SettingsForm() {
             type="checkbox"
             className="w-5 h-5 accent-orange-500"
             checked={settings.useBetweenShift ?? false}
-            onChange={(e) => setSettings((s) => ({ ...s, useBetweenShift: e.target.checked, betweenShiftEmployeeId: e.target.checked ? s.betweenShiftEmployeeId : undefined }))}
+            onChange={(e) => setSettings((s) => ({ ...s, useBetweenShift: e.target.checked }))}
           />
           <span>
             <span className="block text-sm font-bold text-slate-800">🕛 شفت البين (B)</span>
-            <span className="block text-xs text-slate-500">موظفة وحدة تداوم من 11 الصبح لين 8 المساء طول الشهر</span>
+            <span className="block text-xs text-slate-500">تداوم من 11 الصبح لين 8 المساء طول الشهر، وتقدرين تختارين أكثر من موظفة</span>
           </span>
         </label>
-        {settings.useBetweenShift && (
-          <label className="block">
-            <span className={labelCls}>موظفة البين</span>
-            <select
-              className="w-full border border-slate-300 rounded-lg p-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
-              value={settings.betweenShiftEmployeeId ?? ''}
-              onChange={(e) => setSettings((s) => ({ ...s, betweenShiftEmployeeId: e.target.value || undefined }))}
-            >
-              <option value="">اختاري الموظفة</option>
-              {employees.map((e) => (
-                <option key={e.id} value={e.id}>{e.name}</option>
-              ))}
-            </select>
-          </label>
-        )}
+        {settings.useBetweenShift && (() => {
+          const chosen = settings.betweenShiftEmployeeIds ?? [];
+          const nameOf = (id: string) => employees.find((e) => e.id === id)?.name ?? 'موظفة محذوفة';
+          const available = employees.filter((e) => !chosen.includes(e.id));
+          return (
+            <div className="space-y-2">
+              <span className={labelCls}>موظفات البين</span>
+              {chosen.length > 0 && (
+                <ul className="flex flex-wrap gap-2">
+                  {chosen.map((id) => (
+                    <li key={id} className="inline-flex items-center gap-2 rounded-lg border border-orange-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800">
+                      {nameOf(id)}
+                      <button
+                        type="button"
+                        onClick={() => setSettings((s) => ({ ...s, betweenShiftEmployeeIds: (s.betweenShiftEmployeeIds ?? []).filter((x) => x !== id) }))}
+                        className="text-slate-400 hover:text-red-600 text-base leading-none"
+                        title="إزالة"
+                        aria-label={`إزالة ${nameOf(id)}`}
+                      >
+                        ×
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {available.length > 0 && (
+                <select
+                  className="w-full max-w-sm border border-slate-300 rounded-lg p-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-teal-500"
+                  value=""
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    if (id) setSettings((s) => ({ ...s, betweenShiftEmployeeIds: [...(s.betweenShiftEmployeeIds ?? []), id] }));
+                  }}
+                >
+                  <option value="">{chosen.length ? '+ إضافة موظفة ثانية' : 'اختاري الموظفة'}</option>
+                  {available.map((e) => (
+                    <option key={e.id} value={e.id}>{e.name}</option>
+                  ))}
+                </select>
+              )}
+              {chosen.length > 1 && (
+                <p className="text-xs text-slate-500">النظام يوزّع إجازاتهن الأسبوعية على أيام مختلفة عشان ما يغيبون في نفس اليوم.</p>
+              )}
+            </div>
+          );
+        })()}
       </div>
 
       <div className="flex items-center gap-3">
         <button
           type="submit"
           className="h-10 px-6 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold shadow-sm disabled:opacity-60 transition-colors"
-          disabled={isPending || ((settings.useBetweenShift ?? false) && !settings.betweenShiftEmployeeId)}
+          disabled={isPending || ((settings.useBetweenShift ?? false) && !(settings.betweenShiftEmployeeIds ?? []).length)}
         >
           {isPending ? 'جاري الحفظ...' : 'حفظ الإعدادات'}
         </button>

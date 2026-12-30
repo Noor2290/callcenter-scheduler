@@ -346,14 +346,21 @@ export async function generateSchedule({
   console.log(`    - المتبقي للتوزيع: صباحي ${settings.coverageMorning - fixedMorningCount}, مسائي ${settings.coverageEvening - fixedEveningCount}`);
 
   // فصل موظفة Between Shift
-  let betweenEmployee: Employee | null = null;
+  // v2: ممكن أكثر من موظفة بين
+  let betweenIdsSetting: string[] = [];
+  try { const arr = JSON.parse(settingsMap['betweenShiftEmployeeIds'] || '[]'); if (Array.isArray(arr)) betweenIdsSetting = arr.map(String).filter(Boolean); } catch {}
+  if (betweenIdsSetting.length === 0 && settings.betweenShiftEmployeeId) betweenIdsSetting = [settings.betweenShiftEmployeeId];
+  let betweenEmployees: Employee[] = [];
+  let betweenEmployee: Employee | null = null; // أول وحدة (للتوافق مع السجلات)
   let regularEmployees: Employee[] = allEmployees;
   
-  if (settings.useBetweenShift && settings.betweenShiftEmployeeId) {
-    betweenEmployee = allEmployees.find(e => String(e.id) === settings.betweenShiftEmployeeId) || null;
-    if (betweenEmployee) {
-      regularEmployees = allEmployees.filter(e => String(e.id) !== settings.betweenShiftEmployeeId);
-      console.log(`    - موظفة Between: ${betweenEmployee.name}`);
+  if (settings.useBetweenShift && betweenIdsSetting.length) {
+    betweenEmployees = allEmployees.filter(e => betweenIdsSetting.includes(String(e.id)));
+    betweenEmployee = betweenEmployees[0] || null;
+    if (betweenEmployees.length) {
+      const ids = new Set(betweenEmployees.map(e => String(e.id)));
+      regularEmployees = allEmployees.filter(e => !ids.has(String(e.id)));
+      console.log(`    - موظفات Between: ${betweenEmployees.map(e => e.name).join('، ')}`);
     }
   }
 
@@ -985,7 +992,7 @@ export async function generateSchedule({
     };
 
     const allEmpsForOff = [...regularEmployees];
-    if (betweenEmployee) allEmpsForOff.push(betweenEmployee);
+    allEmpsForOff.push(...betweenEmployees);
     const shuffledEmps = smartShuffle(allEmpsForOff, actualSeed + weekIndex * 700);
 
     // 0) 🔒 O مقفلة من المسؤولة = إجازة الأسبوع
@@ -1118,7 +1125,7 @@ export async function generateSchedule({
         symbol = OFF;
       }
       // 1. موظفة Between Shift
-      else if (betweenEmployee && empId === String(betweenEmployee.id)) {
+      else if (betweenEmployees.some(b => String(b.id) === empId)) {
         if (weekOffMap.get(empId) === dateISO || offRequestSet.has(`${empId}_${dateISO}`)) {
           symbol = OFF;
         } else if (vacationSet.has(`${empId}_${dateISO}`)) {
@@ -1450,6 +1457,7 @@ export async function generateSchedule({
       coverageEvening: settings.coverageEvening,
       useBetweenShift: settings.useBetweenShift,
       betweenEmployee: betweenEmployee?.name || null,
+      betweenEmployees: betweenEmployees.map(e => e.name),
       weeks: weeks.length,
       totalAssignments: rows.length,
       issues,
