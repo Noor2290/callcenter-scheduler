@@ -948,7 +948,7 @@ export async function generateSchedule({
     // v2: كم موظفة "زايدة" في هذا الشفت هذا اليوم = (المتاحات - الإجازات - المطلوب)
     // الإجازة الأسبوعية تروح لليوم اللي فيه أكثر زيادة (الأيام الخفيفة مثل الخميس)
     const slackOf = (iso: string, shift: string) => {
-      if (shift !== "Morning" && shift !== "Evening") return 0;
+      if (shift !== "Morning" && shift !== "Evening") return { slack: 0, late: 99 };
       let avail = 0;
       let lateAvail = 0; // اللي يقدرون يكونون لين 11 (المساء غير الدوام الجزئي)
       for (const [eid, st] of shiftMapThisWeek) {
