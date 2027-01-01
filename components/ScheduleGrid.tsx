@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { addDays, endOfMonth, format, startOfMonth, getDay } from 'date-fns';
 import SavedSchedulesModal from './SavedSchedulesModal';
+import PrintSheet from './PrintSheet';
 
 type Employee = { id: string; name: string; code: string | null };
 
@@ -62,8 +63,6 @@ import { requiredFor, findOverride, BETWEEN_COUNTS_AS_EVENING, type CoverageByWe
 
 type EditLog = Record<string, { from: string; to: string }>; // "empId|date" → {from, to}
 const DAY_NAMES_AR = ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
-// v2: أسماء مختصرة للطباعة الطولية (الأعمدة ضيقة)
-const DAY_SHORT_AR = ['أح', 'إث', 'ث', 'أر', 'خ', 'ج', 'س'];
 function formatBackupTime(iso: string) {
   try {
     return new Date(iso).toLocaleString('ar-SA-u-nu-latn', {
@@ -799,12 +798,15 @@ export default function ScheduleGrid() {
   return (
     <>
     <div className="space-y-4">
-      {/* v2: عنوان يظهر في الطباعة بس */}
+      {/* v2: نسخة الطباعة بشكل الجدول الرسمي (تظهر في الطباعة بس) */}
       {data && (
-        <div className="print-only print-title">
-          <div>جدول مناوبات مركز الاتصالات — {getMonthName(data.month.month)} {data.month.year}</div>
-          <div className="print-sub">Makkah Medical Center · Call Center · {data.month.year}-{String(data.month.month).padStart(2, '0')}</div>
-        </div>
+        <PrintSheet
+          year={data.month.year}
+          month={data.month.month}
+          employees={data.employees}
+          grid={grid}
+          counts={coverageRow}
+        />
       )}
 
       {/* v2: معلومات الجدول + الأزرار في بطاقة وحدة (توفّر مساحة للجدول) */}
@@ -1216,7 +1218,7 @@ export default function ScheduleGrid() {
         </div>
       ) : (
         <>
-        <div className="overflow-x-auto rounded-xl border border-slate-200" dir="ltr" data-note="v2: بدون تمرير داخلي، والعرض يتمدد مع الشاشة">
+        <div className="no-print overflow-x-auto rounded-xl border border-slate-200" dir="ltr" data-note="v2: بدون تمرير داخلي، والعرض يتمدد مع الشاشة">
           <table className="w-full text-xs schedule-table">
             <thead>
               <tr>
@@ -1227,7 +1229,7 @@ export default function ScheduleGrid() {
                   const ov = findOverride(toISO(data.month.year, data.month.month, Number(d)), coverage.overrides);
                   return (
                     <th key={d} className="p-1.5 text-center font-medium relative" title={ov ? `${ov.label || 'استثناء'}: ☀️ ${ov.m} · 🌙 ${ov.e}` : undefined} style={{ minWidth: 40, backgroundColor: dow === 5 ? 'var(--friday-head)' : ov ? 'var(--override-head)' : undefined }}>
-                      <div className="day-name text-[10px] font-normal opacity-70 leading-tight"><span className="day-full">{DAY_NAMES_AR[dow]}</span><span className="day-short">{DAY_SHORT_AR[dow]}</span></div>
+                      <div className="text-[10px] font-normal opacity-70 leading-tight">{DAY_NAMES_AR[dow]}</div>
                       <div className="leading-tight">{d}</div>
                       {ov && <span className="absolute top-0.5 left-0.5 w-1.5 h-1.5 rounded-full bg-amber-400" />}
                     </th>
@@ -1313,16 +1315,6 @@ export default function ScheduleGrid() {
               </tfoot>
             )}
           </table>
-        </div>
-        <div className="print-only print-legend">
-          {([
-            ['MA1', '07:00-16:00'], ['MA2', '08:00-17:00'], ['M2', '07:00-15:00'], ['PT4', '08:00-12:00'], ['PT3', '07:00-11:00'],
-            ['EA1', '14:00-23:00'], ['E1', '13:00-21:00'], ['E2', '14:00-22:00'], ['E4', '15:00-23:00'], ['PT5', '17:00-21:00'],
-            ['B', '11:00-20:00'], ['B1', '12:00-21:00'], ['BT1', '11:00-19:00'], ['BT2', '12:00-20:00'], ['MA3', '12:00-21:00'],
-            ['V', 'إجازة سنوية'], ['O', 'إجازة'],
-          ] as const).map(([c, t]) => (
-            <span key={c}><b>{c}</b> {t}</span>
-          ))}
         </div>
         </>
       )}

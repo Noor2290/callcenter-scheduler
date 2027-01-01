@@ -615,38 +615,54 @@ html.dark .schedule-table th { background: #172033; border-bottom-color: #2a3649
    v2: الطباعة / حفظ PDF — الجدول بس، A4 طولي، صفحة وحدة
    ═══════════════════════════════════════════════════════════════════ */
 .print-only { display: none; }
-.day-short { display: none; }
 @media print {
-  /* v2: A4 طولي — الجدول يعبّي عرض الصفحة وصفوفه أطول عشان يعبّي الطول */
-  @page { size: A4 portrait; margin: 7mm 6mm; }
+  /* v2: A4 بالعرض — نفس شكل الجدول الرسمي (components/PrintSheet.tsx) */
+  @page { size: A4 landscape; margin: 6mm; }
   html, body { background: #fff !important; }
   * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
   .no-print { display: none !important; }
   .print-only { display: block !important; }
   main { max-width: none !important; padding: 0 !important; }
   main > div { border: 0 !important; box-shadow: none !important; padding: 0 !important; }
-  .print-title { text-align: center; font-weight: 800; font-size: 14pt; margin-bottom: 3mm; color: #0f172a; }
-  .print-title .print-sub { font-weight: 500; font-size: 8pt; color: #64748b; margin-top: 1mm; }
-  .overflow-x-auto { overflow: visible !important; border: 0 !important; }
   .min-h-screen { background: #fff !important; min-height: 0 !important; }
-  .schedule-table { width: 100% !important; font-size: 6pt !important; table-layout: fixed; border-collapse: collapse; }
-  .schedule-table th, .schedule-table td { min-width: 0 !important; border: 0.5px solid #cbd5e1 !important; }
-  .schedule-table th:first-child, .schedule-table td:first-child { width: 25mm !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .schedule-table th:nth-child(2), .schedule-table td:nth-child(2) { width: 7mm !important; }
-  .schedule-table td:nth-child(2) { font-size: 5pt !important; padding: 0 !important; }
-  .schedule-table th { position: static !important; padding: 1.5mm 0 !important; font-size: 6pt !important; }
-  .schedule-table th:first-child, .schedule-table th:nth-child(2) { font-size: 7pt !important; }
-  .schedule-table .day-name { font-size: 5pt !important; }
-  .schedule-table .day-full { display: none !important; }
-  .schedule-table .day-short { display: inline !important; }
-  .schedule-table td { padding: 0 !important; }
-  .schedule-table td.shift-cell { padding: 0 !important; }
-  .schedule-table td input { padding: 0 !important; height: 8mm !important; font-size: 6.5pt !important; letter-spacing: -0.2px; }
-  .schedule-table td:first-child { font-size: 6.5pt !important; padding: 0 1.5mm !important; position: static !important; }
-  .schedule-table tfoot { display: none !important; }
-  .schedule-table tr { page-break-inside: avoid; }
-  .schedule-table .outline { outline: none !important; }
-  .schedule-table td span.absolute, .schedule-table th span.absolute { display: none !important; } /* علامة القفل */
-  .print-legend { display: flex !important; flex-wrap: wrap; gap: 2mm 5mm; justify-content: center; margin-top: 4mm; font-size: 7pt; color: #334155; direction: ltr; }
-  .print-legend b { display: inline-block; min-width: 7mm; text-align: center; border: 1px solid #cbd5e1; border-radius: 2px; margin-right: 1mm; }
+  .space-y-4 > * + * { margin-top: 0 !important; }
+
+  .print-sheet { color: #000; font-family: Arial, Helvetica, sans-serif; }
+  .print-sheet table { border-collapse: collapse; }
+  .print-sheet td, .print-sheet th { border: 0.6pt solid #000; }
+
+  .ps-head { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 2.5mm; }
+  .ps-side { width: 70mm; }
+  .ps-en { color: #2e8b57; font-weight: 700; font-size: 8pt; margin-bottom: 1.5mm; padding-left: 8mm; }
+  .ps-ar { color: #2e8b57; font-weight: 700; font-size: 8pt; margin-bottom: 1.5mm; text-align: right; padding-right: 8mm; }
+  .ps-info { width: 100%; font-size: 6.5pt; text-align: center; }
+  .ps-info td { padding: 0.3mm 1mm; }
+  .ps-info .ps-k { background: #FFF2CC; font-weight: 700; }
+  .ps-center { text-align: center; color: #8b1e3f; }
+  .ps-logo-ar { font-size: 11pt; font-weight: 800; }
+  .ps-logo-en { font-size: 6pt; color: #555; }
+
+  .ps-grid { width: 100%; table-layout: fixed; font-size: 5.8pt; text-align: center; }
+  .ps-grid th { background: #E7E6E6; font-weight: 700; padding: 0.6mm 0; font-size: 5.5pt; }
+  .ps-grid th.ps-count { font-weight: 400; font-size: 5pt; }
+  .ps-grid th.ps-name-h { background: #F4CCCC; font-size: 6pt; }
+  .ps-grid th.ps-id-h { background: #F4CCCC; font-size: 6pt; }
+  .ps-grid td { height: 4.6mm; padding: 0; white-space: nowrap; overflow: hidden; }
+  .ps-grid td.ps-name { text-align: left; padding-left: 1mm; font-size: 5.8pt; text-overflow: ellipsis; }
+  .ps-grid td.ps-id { font-weight: 700; font-size: 5.5pt; }
+  .ps-grid td.ps-vac { font-weight: 700; letter-spacing: 0.3px; }
+
+  .ps-legend-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 4mm; margin-top: 4mm; }
+  .ps-legend { font-size: 5.8pt; font-weight: 700; text-align: center; }
+  .ps-legend td { padding: 0.3mm 2mm; }
+  .ps-legend td:last-child { min-width: 30mm; }
+  .ps-legend .ps-code { min-width: 8mm; }
+  .ps-sign-small { width: 45mm; font-size: 6pt; text-align: center; }
+  .ps-sign-small .ps-k, .ps-sign .ps-k { background: #FFF2CC; font-weight: 700; padding: 0.5mm; }
+  .ps-sign-space { height: 9mm; }
+  .ps-sign-space-sm { height: 3mm; }
+  .ps-foot { display: flex; justify-content: center; align-items: flex-start; gap: 10mm; margin-top: 4mm; }
+  .ps-sign { width: 65mm; font-size: 6pt; text-align: center; }
+  .ps-sign.ps-issue { width: 45mm; }
+  .ps-note { font-size: 7pt; font-weight: 700; align-self: center; margin-left: 10mm; }
 }
