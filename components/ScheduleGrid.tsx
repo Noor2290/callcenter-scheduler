@@ -62,6 +62,8 @@ import { requiredFor, findOverride, BETWEEN_COUNTS_AS_EVENING, type CoverageByWe
 
 type EditLog = Record<string, { from: string; to: string }>; // "empId|date" → {from, to}
 const DAY_NAMES_AR = ['أحد', 'اثنين', 'ثلاثاء', 'أربعاء', 'خميس', 'جمعة', 'سبت'];
+// v2: أسماء مختصرة للطباعة الطولية (الأعمدة ضيقة)
+const DAY_SHORT_AR = ['أح', 'إث', 'ث', 'أر', 'خ', 'ج', 'س'];
 function formatBackupTime(iso: string) {
   try {
     return new Date(iso).toLocaleString('ar-SA-u-nu-latn', {
@@ -1225,7 +1227,7 @@ export default function ScheduleGrid() {
                   const ov = findOverride(toISO(data.month.year, data.month.month, Number(d)), coverage.overrides);
                   return (
                     <th key={d} className="p-1.5 text-center font-medium relative" title={ov ? `${ov.label || 'استثناء'}: ☀️ ${ov.m} · 🌙 ${ov.e}` : undefined} style={{ minWidth: 40, backgroundColor: dow === 5 ? 'var(--friday-head)' : ov ? 'var(--override-head)' : undefined }}>
-                      <div className="text-[10px] font-normal opacity-70 leading-tight">{DAY_NAMES_AR[dow]}</div>
+                      <div className="day-name text-[10px] font-normal opacity-70 leading-tight"><span className="day-full">{DAY_NAMES_AR[dow]}</span><span className="day-short">{DAY_SHORT_AR[dow]}</span></div>
                       <div className="leading-tight">{d}</div>
                       {ov && <span className="absolute top-0.5 left-0.5 w-1.5 h-1.5 rounded-full bg-amber-400" />}
                     </th>

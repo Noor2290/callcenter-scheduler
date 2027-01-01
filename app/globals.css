@@ -612,11 +612,13 @@ html.dark .schedule-table th { background: #172033; border-bottom-color: #2a3649
 .schedule-table tfoot td { padding: 6px 4px; }
 
 /* ═══════════════════════════════════════════════════════════════════
-   v2: الطباعة / حفظ PDF — الجدول بس، A4 عرضي، صفحة وحدة
+   v2: الطباعة / حفظ PDF — الجدول بس، A4 طولي، صفحة وحدة
    ═══════════════════════════════════════════════════════════════════ */
 .print-only { display: none; }
+.day-short { display: none; }
 @media print {
-  @page { size: A4 landscape; margin: 8mm; }
+  /* v2: A4 طولي — الجدول يعبّي عرض الصفحة وصفوفه أطول عشان يعبّي الطول */
+  @page { size: A4 portrait; margin: 7mm 6mm; }
   html, body { background: #fff !important; }
   * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
   .no-print { display: none !important; }
@@ -627,21 +629,24 @@ html.dark .schedule-table th { background: #172033; border-bottom-color: #2a3649
   .print-title .print-sub { font-weight: 500; font-size: 8pt; color: #64748b; margin-top: 1mm; }
   .overflow-x-auto { overflow: visible !important; border: 0 !important; }
   .min-h-screen { background: #fff !important; min-height: 0 !important; }
-  .schedule-table { width: 100% !important; font-size: 7pt !important; table-layout: fixed; }
-  .schedule-table th, .schedule-table td { min-width: 0 !important; }
-  .schedule-table th:first-child, .schedule-table td:first-child { width: 26mm !important; white-space: nowrap; overflow: hidden; }
-  .schedule-table th:nth-child(2), .schedule-table td:nth-child(2) { width: 8mm !important; }
-  .schedule-table td:nth-child(2) { font-size: 6pt !important; }
-  .schedule-table th { position: static !important; padding: 2px 1px !important; font-size: 6.5pt !important; }
-  .schedule-table th > div:first-child { font-size: 5.5pt !important; }
+  .schedule-table { width: 100% !important; font-size: 6pt !important; table-layout: fixed; border-collapse: collapse; }
+  .schedule-table th, .schedule-table td { min-width: 0 !important; border: 0.5px solid #cbd5e1 !important; }
+  .schedule-table th:first-child, .schedule-table td:first-child { width: 25mm !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .schedule-table th:nth-child(2), .schedule-table td:nth-child(2) { width: 7mm !important; }
+  .schedule-table td:nth-child(2) { font-size: 5pt !important; padding: 0 !important; }
+  .schedule-table th { position: static !important; padding: 1.5mm 0 !important; font-size: 6pt !important; }
+  .schedule-table th:first-child, .schedule-table th:nth-child(2) { font-size: 7pt !important; }
+  .schedule-table .day-name { font-size: 5pt !important; }
+  .schedule-table .day-full { display: none !important; }
+  .schedule-table .day-short { display: inline !important; }
   .schedule-table td { padding: 0 !important; }
-  .schedule-table td.shift-cell { padding: 1px !important; }
-  .schedule-table td input { padding: 2px 0 !important; font-size: 7pt !important; }
-  .schedule-table td:first-child { font-size: 7pt !important; padding: 1px 3px !important; position: static !important; }
+  .schedule-table td.shift-cell { padding: 0 !important; }
+  .schedule-table td input { padding: 0 !important; height: 8mm !important; font-size: 6.5pt !important; letter-spacing: -0.2px; }
+  .schedule-table td:first-child { font-size: 6.5pt !important; padding: 0 1.5mm !important; position: static !important; }
   .schedule-table tfoot { display: none !important; }
   .schedule-table tr { page-break-inside: avoid; }
   .schedule-table .outline { outline: none !important; }
-  .schedule-table td span.absolute { display: none !important; } /* علامة القفل */
-  .print-legend { display: flex !important; flex-wrap: wrap; gap: 2mm 5mm; justify-content: center; margin-top: 3mm; font-size: 7pt; color: #334155; direction: ltr; }
+  .schedule-table td span.absolute, .schedule-table th span.absolute { display: none !important; } /* علامة القفل */
+  .print-legend { display: flex !important; flex-wrap: wrap; gap: 2mm 5mm; justify-content: center; margin-top: 4mm; font-size: 7pt; color: #334155; direction: ltr; }
   .print-legend b { display: inline-block; min-width: 7mm; text-align: center; border: 1px solid #cbd5e1; border-radius: 2px; margin-right: 1mm; }
 }
