@@ -645,6 +645,7 @@ html.dark .schedule-table th { background: #172033; border-bottom-color: #2a3649
   .ps-grid { width: 100%; table-layout: fixed; font-size: 5.8pt; text-align: center; }
   .ps-grid th { background: #E7E6E6; font-weight: 700; padding: 0.6mm 0; font-size: 5.5pt; }
   .ps-grid th.ps-count { font-weight: 400; font-size: 5pt; }
+  .ps-grid th.ps-count.ps-off { font-weight: 800; font-size: 7.5pt; line-height: 1; }
   .ps-grid th.ps-name-h { background: #F4CCCC; font-size: 6pt; }
   .ps-grid th.ps-id-h { background: #F4CCCC; font-size: 6pt; }
   .ps-grid td { height: 4.6mm; padding: 0; white-space: nowrap; overflow: hidden; }

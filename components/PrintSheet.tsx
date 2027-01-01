@@ -109,7 +109,8 @@ export default function PrintSheet({
           <tr>
             {dayList.map(d => {
               const c = counts[iso(d)];
-              return <th key={d} className="ps-count" style={dow(d) === 5 ? { background: FRI } : undefined}>{dow(d) === 5 || !c ? 'O' : `${c.m}*${c.e}`}</th>;
+              const off = dow(d) === 5 || !c;
+              return <th key={d} className={off ? 'ps-count ps-off' : 'ps-count'} style={dow(d) === 5 ? { background: FRI } : undefined}>{off ? 'O' : `${c.m}*${c.e}`}</th>;
             })}
           </tr>
         </thead>
